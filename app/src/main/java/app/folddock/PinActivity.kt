@@ -16,11 +16,13 @@ import android.widget.TextView
 import android.widget.Toast
 import kotlin.math.ceil
 
-/** Answers another app's "add this widget to the home screen", after asking. */
+/** Answers another app's "add this to the home screen", for a widget or a shortcut, after asking. */
 @SuppressLint("SetTextI18n")
 class PinActivity : Activity() {
     private var request: LauncherApps.PinItemRequest? = null
     private lateinit var info: AppWidgetProviderInfo
+    /** Set when it is a shortcut. */
+    private var short: android.content.pm.ShortcutInfo? = null
     private val host by lazy { Widgets.host(this) }
     private var id = 0
 
@@ -28,37 +30,51 @@ class PinActivity : Activity() {
         super.onCreate(b)
         val r = getSystemService(LauncherApps::class.java).getPinItemRequest(intent)
         val i = r?.getAppWidgetProviderInfo(this)
-        if (r == null || !r.isValid || r.requestType != LauncherApps.PinItemRequest.REQUEST_TYPE_APPWIDGET || i == null) { finish(); return }
-        request = r; info = i; id = b?.getInt("id") ?: 0
+        val s = r?.takeIf { it.requestType == LauncherApps.PinItemRequest.REQUEST_TYPE_SHORTCUT }?.shortcutInfo
+        if (r == null || !r.isValid || i == null && s == null) { finish(); return }
+        request = r; if (i != null) info = i; short = s; id = b?.getInt("id") ?: 0
         Apps.start(this)
 
         val pal = Palette(this)
         fun text(s: String, size: Float, color: Int) = TextView(this).apply { text = s; textSize = size; setTextColor(color) }
-        val (w, h) = span()
+        val sub = if (s != null) runCatching { packageManager.getApplicationInfo(s.`package`, 0).loadLabel(packageManager) }.getOrDefault("").let { "${Pins.label(s)} · $it" }
+            else span().let { (w, h) -> "${info.loadLabel(packageManager)} · $w × $h" }
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; isClickable = true
             background = rounded(pal.surface, dp(28).toFloat()); setPadding(dp(24), dp(22), dp(24), dp(14))
             addView(text("Add to Home screen?", 20f, pal.text))
-            addView(text("${info.loadLabel(packageManager)} · $w × $h", 14f, pal.faint).apply { setPadding(0, dp(4), 0, dp(14)) })
+            addView(text(sub, 14f, pal.faint).apply { setPadding(0, dp(4), 0, dp(14)) })
             addView(FrameLayout(context).apply {
                 background = rounded(pal.raised, dp(20).toFloat()); setPadding(dp(14), dp(14), dp(14), dp(14))
                 // The app may send a picture of exactly this widget; otherwise use its general one.
                 val live = r.extras?.let { e -> @Suppress("DEPRECATION") e.getParcelable<android.widget.RemoteViews>(AppWidgetManager.EXTRA_APPWIDGET_PREVIEW) }
                     ?.let { v -> runCatching { v.apply(applicationContext, this) }.getOrNull() }
-                addView(live ?: ImageView(context).apply {
+                if (s != null) addView(ImageView(context).apply {
+                    setImageDrawable(runCatching { context.getSystemService(LauncherApps::class.java).getShortcutIconDrawable(s, resources.displayMetrics.densityDpi) }.getOrNull()
+                        ?: runCatching { packageManager.getApplicationIcon(s.`package`) }.getOrNull())
+                }, FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER))
+                else addView(live ?: ImageView(context).apply {
                     setImageDrawable(runCatching { info.loadPreviewImage(context, 0) ?: info.loadIcon(context, 0) }.getOrNull())
                 }, FrameLayout.LayoutParams(-1, dp(150), Gravity.CENTER))
             })
             addView(LinearLayout(context).apply {
                 gravity = Gravity.END; setPadding(0, dp(12), 0, 0)
                 addView(text("Cancel", 16f, pal.accent).apply { setPadding(dp(18), dp(12), dp(18), dp(12)); setOnClickListener { finish() } })
-                addView(text("Add", 16f, pal.accent).apply { setPadding(dp(18), dp(12), dp(6), dp(12)); setOnClickListener { isEnabled = false; bind() } })
+                addView(text("Add", 16f, pal.accent).apply { setPadding(dp(18), dp(12), dp(6), dp(12)); setOnClickListener { isEnabled = false; if (short != null) placeShortcut() else bind() } })
             })
         }
         setContentView(FrameLayout(this).apply {
             setBackgroundColor(0x80000000.toInt()); setOnClickListener { finish() }
             addView(card, FrameLayout.LayoutParams(minOf(dp(380), resources.displayMetrics.widthPixels - dp(32)), ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
         })
+    }
+
+    private fun placeShortcut() {
+        val l = Layout(this)
+        if (l.isNew) l.seed()
+        val ok = Pins.place(this, short!!, l, 0) { request!!.accept() }
+        Toast.makeText(this, if (ok) "Added to your home screen" else "That request has expired. Try again from the app", if (ok) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
+        finish()
     }
 
     override fun onSaveInstanceState(o: Bundle) { super.onSaveInstanceState(o); o.putInt("id", id) }

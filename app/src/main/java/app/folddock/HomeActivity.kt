@@ -159,7 +159,7 @@ class HomeActivity : Activity() {
         Apps.icons.toList().forEach { it.redot(); if (it.dot) it.invalidate() }
         Prefs.of(this).registerOnSharedPreferenceChangeListener(onPrefs)
     }
-    override fun onStop() { super.onStop(); started = false; forget(); AutoBackup.maybe(this); endResize(); Widgets.leave(this, this); closeDrawer(false); closeEdit()
+    override fun onStop() { super.onStop(); started = false; forget(); AutoBackup.maybe(this); Pins.sweep(this); endResize(); Widgets.leave(this, this); closeDrawer(false); closeEdit()
         Prefs.of(this).unregisterOnSharedPreferenceChangeListener(onPrefs); main.removeCallbacks(sync) }
     override fun onResume() {
         super.onResume()
@@ -167,6 +167,7 @@ class HomeActivity : Activity() {
         visible = true; covered = drawerOpen || edit != null; Apps.start(this); TaskbarService.instance?.homeChanged()
         catchUp()
         if (Widgets.borrowed) { Widgets.borrowed = false; renderBar() }
+        WhatsNew.maybe(this)
     }
 
     /** Settings lie over the home screen, so changes made there show behind them straight away. */
@@ -199,6 +200,7 @@ class HomeActivity : Activity() {
 
     override fun onNewIntent(i: Intent) {
         super.onNewIntent(i)
+        if (WhatsNew.close(this)) return
         if (i.getBooleanExtra("resize", false)) { root.post { openResize() }; return }
         if (resize != null) { endResize(); return }
         if (picker?.isShowing == true) { picker?.cancel(); return }
@@ -649,7 +651,22 @@ class HomeActivity : Activity() {
         pw.showAtLocation(root, Gravity.NO_GRAVITY, x, y)
     }
 
+    /** Puts one of an app's own shortcuts on the page being looked at, or the next with room. */
+    private fun keepShortcut(s: android.content.pm.ShortcutInfo) {
+        if (Prefs.locked(this)) { Toast.makeText(this, "The home screen is locked. Unlock it in FoldDock settings", Toast.LENGTH_SHORT).show(); return }
+        val at = page
+        if (!Pins.place(this, s, layout, at) { Pins.hold(this, s) }) { Toast.makeText(this, "The app doesn't allow that one", Toast.LENGTH_SHORT).show(); return }
+        closeFolder(); if (drawerOpen) closeDrawer(true)
+        commit()
+        layout.items.lastOrNull { it.key == Pins.key(this, s) }?.let { pager.smoothScrollToPosition(it.page / span) }
+        Toast.makeText(this, "Added to your home screen", Toast.LENGTH_SHORT).show()
+    }
+
     private fun appMenu(v: View, a: AppInfo, item: Item, folder: Item?, fresh: Boolean) {
+        if (a.pin) {
+            val acts = if (Prefs.locked(this)) emptyList() else listOf(Act(R.drawable.act_remove, "Remove") { removeItem(item, folder) })
+            showMenu(v, appMenuView(this, a, acts) { popup?.dismiss() }, dp(250)); return
+        }
         val mine = a.user == Process.myUserHandle()
         val acts = mutableListOf<Act>()
         if (mine) {
@@ -669,7 +686,7 @@ class HomeActivity : Activity() {
         } else if (!Prefs.locked(this)) acts += Act(R.drawable.act_remove, "Remove") { removeItem(item, folder) }
         acts += Act(R.drawable.act_edit, "Edit") { AppEdit(this, a) { AppEdit.askPhoto(this, REQ_PHOTO) }.also { editing = it }.show() }
         if (mine) acts += Act(R.drawable.act_trash, "Uninstall") { uninstall(a) }
-        showMenu(v, appMenuView(this, a, acts) { popup?.dismiss() }, dp(290))
+        showMenu(v, appMenuView(this, a, acts, keep = ::keepShortcut) { popup?.dismiss() }, dp(290))
         if (fresh) trackDrag(v, item, null, true)
     }
 

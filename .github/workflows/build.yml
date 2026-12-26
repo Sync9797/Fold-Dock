@@ -36,4 +36,7 @@ jobs:
           VERSION=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -1)
           if gh release view "v${VERSION}" >/dev/null 2>&1; then echo "v${VERSION} is already published"; exit 0; fi
           cp app/build/outputs/apk/release/app-release.apk FoldDock.apk
-          gh release create "v${VERSION}" FoldDock.apk --latest --title "FoldDock ${VERSION}" --notes-file NOTES.md --target "${GITHUB_SHA}"
+          # The same notes the app shows after an update.
+          awk -v v="## ${VERSION}" '/^## /{on=($0==v); next} on' app/src/main/assets/changes.md > notes.md
+          grep -q . notes.md || { echo "changes.md says nothing about ${VERSION}"; exit 1; }
+          gh release create "v${VERSION}" FoldDock.apk --latest --title "FoldDock ${VERSION}" --notes-file notes.md --target "${GITHUB_SHA}"

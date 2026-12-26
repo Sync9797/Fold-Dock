@@ -455,11 +455,12 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
     private fun appIcon(a: AppInfo) = IconView(ctx, ctx.dp(if (ctx.isInner) 48 else 42), false, false).apply {
         bind(a.label, a.icon, listOf(a), true)
         setOnClickListener { open(a, this) }
-        setOnLongClickListener { appMenu(a); dragOut(this, a) { bar }; true }
+        setOnLongClickListener { appMenu(a); if (!a.pin) dragOut(this, a) { bar }; true }
     }
 
     private fun appMenu(a: AppInfo) {
         val pinned = Layout(ctx).let { it.dockItems + it.bar(Item.DOCK2) }.any { it.key == a.key }
+        if (a.pin) { showMenu(appMenuView(ctx, a, listOf(Act(R.drawable.act_remove, "Unpin") { togglePin(a) })) { hideBar() }, ctx.dp(250)); return }
         showMenu(appMenuView(ctx, a, listOf(
             Act(R.drawable.act_split, "Split view") { split(a, false) },
             Act(R.drawable.act_popup, "Pop-up") { Apps.launchPopup(this, a) },

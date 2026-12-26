@@ -172,6 +172,14 @@ class IconFactory(private val c: Context) {
             if (d is AdaptiveIconDrawable) shaped { adaptive(it, d) } else plain(d) }
     }.getOrNull()
 
+    /** A shortcut's own picture, with the app it belongs to in the corner. */
+    fun shortcut(d: Drawable?, app: Bitmap): Bitmap {
+        if (d == null) return app
+        val b = normal(d); val s = size * .42f
+        Canvas(b).drawBitmap(app, null, RectF(size - s, size - s, size.toFloat(), size.toFloat()), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+        return b
+    }
+
     /** What the app would look like without a picked icon. */
     fun original(a: AppInfo): Bitmap = c.getSystemService(android.content.pm.LauncherApps::class.java).getActivityList(a.pkg, a.user)
         .firstOrNull { it.componentName == a.component }?.let { render(it) } ?: a.icon

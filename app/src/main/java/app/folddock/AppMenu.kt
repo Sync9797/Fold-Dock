@@ -16,9 +16,9 @@ class Act(val icon: Int, val name: String, val go: () -> Unit)
 
 /**
  * The menu for holding an app: its name, its own shortcuts, then what the launcher can do with it.
- * [close] runs before anything that is picked. A folder has only a [name].
+ * Holding one of the shortcuts hands it to [keep]. [close] runs before anything that is picked. A folder has only a [name].
  */
-fun appMenuView(c: Context, a: AppInfo?, acts: List<Act>, name: String = a?.label.orEmpty(), close: () -> Unit): LinearLayout {
+fun appMenuView(c: Context, a: AppInfo?, acts: List<Act>, name: String = a?.label.orEmpty(), keep: ((android.content.pm.ShortcutInfo) -> Unit)? = null, close: () -> Unit): LinearLayout {
     val pal = Palette(c)
     val la = c.getSystemService(LauncherApps::class.java)
     fun press(v: View) { TypedValue().also { c.theme.resolveAttribute(android.R.attr.selectableItemBackground, it, true) }
@@ -39,12 +39,14 @@ fun appMenuView(c: Context, a: AppInfo?, acts: List<Act>, name: String = a?.labe
             }, LinearLayout.LayoutParams(c.dp(48), c.dp(48)))
         })
 
-        if (a != null) shortcuts(c, la, a).forEach { (name, icon, go) ->
+        if (a != null && !a.pin) shortcuts(c, la, a).forEach { (s, icon, go) ->
+            val name = Pins.label(s)
             addView(LinearLayout(c).apply {
                 gravity = Gravity.CENTER_VERTICAL; setPadding(c.dp(20), c.dp(6), c.dp(16), c.dp(6)); press(this)
                 addView(ImageView(c).apply { setImageDrawable(icon) }, LinearLayout.LayoutParams(c.dp(32), c.dp(32)).apply { marginEnd = c.dp(16) })
                 addView(text(name, 15f), LinearLayout.LayoutParams(0, -2, 1f))
                 setOnClickListener { close(); go() }
+                if (keep != null) setOnLongClickListener { close(); keep(s); true }
             }, LinearLayout.LayoutParams(-1, -2))
         }
 
@@ -70,13 +72,13 @@ fun appMenuView(c: Context, a: AppInfo?, acts: List<Act>, name: String = a?.labe
 }
 
 /** The app's own shortcuts. Android only hands them to the default home app. */
-private fun shortcuts(c: Context, la: LauncherApps, a: AppInfo): List<Triple<String, Drawable?, () -> Unit>> = runCatching {
+private fun shortcuts(c: Context, la: LauncherApps, a: AppInfo): List<Triple<android.content.pm.ShortcutInfo, Drawable?, () -> Unit>> = runCatching {
     if (!la.hasShortcutHostPermission()) return emptyList()
     val q = LauncherApps.ShortcutQuery().setPackage(a.pkg).setActivity(a.component).setQueryFlags(
         LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
     la.getShortcuts(q, a.user).orEmpty().filter { it.isEnabled }
         .sortedWith(compareBy({ !it.isDeclaredInManifest }, { it.rank })).distinctBy { it.id }.take(5).map { s ->
-            Triple((s.shortLabel ?: s.longLabel ?: s.id).toString(),
+            Triple(s,
                 runCatching { la.getShortcutIconDrawable(s, c.resources.displayMetrics.densityDpi) }.getOrNull()) {
                 runCatching { la.startShortcut(s, null, null) }
                 Unit

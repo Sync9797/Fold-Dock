@@ -1,0 +1,90 @@
+## 0.20
+- Other apps can now add shortcuts to the home screen, such as a website from your browser's Add to Home screen. They go on whichever screen you are using, cover or inner
+- Hold an app, then hold one of the shortcuts in its menu, to put that shortcut on the home screen
+- Shortcuts can go in folders and in the dock, and carry a small badge of the app they belong to
+- After an update, FoldDock now tells you what has changed. You can read it again under Settings, Updates
+
+## 0.19
+- Lighter and faster. FoldDock is now built the way Android runs best: it starts in about half the time, uses less memory, and the download is a tenth of the size
+- When an app updates, only its icon is drawn again, not every icon. Nothing is drawn while the home screen is out of sight
+- Notifications take less work, and dots change without redrawing the page
+- Fixed: split screen from the taskbar or an app pair could close again, leaving one app over the whole screen. It now waits for both apps, and tries again if one goes missing
+- With the three-way split set up, two apps on the inner screen now open with Samsung's own split too, without the black flash
+- Fixed: the third app of a pair was sometimes left out
+
+## 0.18
+- Fixed: the voice and camera buttons on the Google search bar did nothing on some phones. Voice now opens Google's own voice search, whichever assistant the phone uses
+- Pill-shaped widgets can keep their shape at any size. Hold the widget and tap Keep its shape
+- Widgets that keep their shape now have the same margins as the others
+- Notification dots now follow the phone's own rules, so notices an app keeps in the background no longer leave a dot. Settings, Notifications lists what is behind each dot, with a button to clear it
+- Fixed: the taskbar jumped up or down when you held one app and then another
+
+## 0.17
+- Apps your icon pack leaves out are now redrawn to look like the rest of the pack, with the same outline, background and colours. Themed icons do the same for apps that don't support them. Turn it off under Icons, Match missing icons
+- The search bars on the home screen have Samsung's blur behind them, and the app list's blur shows through its search box
+- In All apps, folders that don't fit in one row go on in a second row. If two rows still aren't enough, they scroll sideways
+- Fixed: the last row of the app list could be slightly cut off when it opened
+
+## 0.16
+- An app in a folder in the app list now shows only in that folder, and no longer by itself in other sections. Search still finds it. Moving an app to another section takes it out of its folder
+
+## 0.15
+- Things on the home screen move out of the way while you drag an app, folder or widget over them. They go away from the side you come in on: over the right side they move left, over the top they move down. Move on without letting go and they slide back
+- Holding an app over the middle of another still makes a folder. If that is fiddly, shake the app over the other one, or over a folder. It locks on with a buzz, and letting go puts them together and opens the folder
+- App pairs can go in folders on the home screen and dock. Drop a pair on a folder, or on an app to make one. Drag it out again, or hold it in the folder to change or remove it
+- Fixed: after restoring a backup, the home screen could keep showing the old layout and then save it over the restored one
+
+## 0.14
+- Undo shows for a few seconds after you move or remove something on the home screen, or remove a page. A widget brought back keeps its setup
+- App pairs: hold an app and choose App pair for one icon that opens two, three or four apps, in split screen, floating or both. A picture of the phone shows where each app goes, and tapping two apps swaps them
+- On Samsung phones, pairs can split left and right or top and bottom. Three apps side by side on the inner screen needs a one-time setup with Shizuku or a computer, under Settings, Setup. Without it, the third app floats
+- Automatic backups, daily, weekly or monthly, to a folder you choose. Settings, Backup
+- Samsung's blur also sits behind the home screen's app list and the taskbar, on Samsung phones
+- Uninstalling an app with device admin access now says so first and opens the right settings page
+
+## 0.13
+- Widgets and folders now change size live under your finger while you drag their edges
+- Resize the home screen, in Settings, Home screen, shows the home screen while you change its size, icons and empty space
+- The taskbar's app list is see-through with a blur behind it, using Samsung's own blur on Samsung phones. Settings, Theme sets how solid it is
+
+## 0.12
+- New sliders for the empty space at the sides, top and bottom of the home screen, for each screen. Settings, Home screen
+- The section bar now turns a whole page at a time, five sections on the cover screen, with none cut off
+- A folder in the app list shows only in the section it was made in. Hold it and tap Section to change that
+- Hold a folder in the app list and drag it to put a copy on the home screen
+- Backup has its own page in Settings. One file holds your settings, layouts, app sections, folders, widgets and your own icons, and restoring now brings widgets back after a reinstall
+- Stacked widgets use the same page dots as the home screen, and they fade a few seconds after you turn the stack
+
+## 0.11
+- New page dots: the current page is a pill that glides along as you swipe, in your wallpaper colours
+- The dots on the home screen fade out a few seconds after you change pages
+- Enlarged folders line up with widgets, and holding one now offers Fine positioning: move and size it in small steps, layer it, and set the space around it and the padding inside
+
+## 0.10
+- The taskbar slides down off the screen when its timer runs out, when you swipe it down and when you tap elsewhere, instead of vanishing
+- In the app list, drag an app onto a folder to add it, or onto another app to make a folder
+- To put an app on the home screen, drag it up to Home screen at the top of the app list
+- A folder's + button now opens the full app list with its sections, to tick as many apps as you like
+
+## 0.9
+- The dock and the taskbar on the home screen now have separate settings, so you can have either, both or neither. Settings, Home screen
+- With the dock hidden, swipe up from the bottom edge of the home screen to show the taskbar
+- Widgets and folders keep their look when the inner screen is turned sideways
+- Turning the phone stays on the page you were on
+
+## 0.8
+- Choose an icon for each app section, from 36
+- Pick the icon while making a new section, or change it later in Settings, App sections
+- Folders in the app drawer: hold an app and tap Folder, or select several. They stay in a row above your apps
+- Sort apps from the drawer's menu, including most used first
+- The drawer shows about eight section icons at a time, and the rest scroll
+- The inner home screen is smaller, with margins like Samsung's. Change it in Settings, Home screen, Size
+- Hold and drag an app inside an open folder to rearrange it. Drag it out to move it to the home screen
+- Samsung camera widgets keep their shape at any size. For other widgets, hold one and choose Keep its shape
+
+## 0.7
+- Widgets are told their real size before their settings open
+- The widget list shows apps; tap one to see its widgets, or search
+- Folders can be resized, and their apps open straight from the tile
+- Choose the default page when you pinch to zoom out
+- Updates arrive in FoldDock settings

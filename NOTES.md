@@ -1,6 +1,0 @@
-- Lighter and faster. FoldDock is now built the way Android runs best: it starts in about half the time, uses less memory, and the download is a tenth of the size
-- When an app updates, only its icon is drawn again, not every icon. Nothing is drawn while the home screen is out of sight
-- Notifications take less work, and dots change without redrawing the page
-- Fixed: split screen from the taskbar or an app pair could close again, leaving one app over the whole screen. It now waits for both apps, and tries again if one goes missing
-- With the three-way split set up, two apps on the inner screen now open with Samsung's own split too, without the black flash
-- Fixed: the third app of a pair was sometimes left out

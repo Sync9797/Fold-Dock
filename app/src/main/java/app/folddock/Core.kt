@@ -143,7 +143,9 @@ data class AppInfo(
     var pair: List<String> = emptyList()
     /** The same app in a work profile or Secure Folder has dots of its own. */
     val dotKey get() = Apps.dotKey(pkg, user)
-    val dot get() = if (pair.isEmpty()) dotKey in Apps.dotted else pair.any { it in Apps.dotted }
+    /** Set when this is a shortcut from the app rather than the app itself; see [Pins]. */
+    var pin = false
+    val dot get() = if (pin) false else if (pair.isEmpty()) dotKey in Apps.dotted else pair.any { it in Apps.dotted }
 }
 
 /** Installed apps with rendered icons. Loaded off the main thread, observed on it. */
@@ -158,7 +160,9 @@ object Apps {
     private var started = false
 
     /** An app, or a pair kept in a folder, which has a key of its own. */
-    operator fun get(key: String?): AppInfo? = if (key != null && Pairs.isKey(key)) pairs[key] ?: ctx?.let { c -> Pairs.face(c, key)?.also { pairs[key] = it } } else byKey[key]
+    operator fun get(key: String?): AppInfo? = if (key != null && Pins.isKey(key)) pins[key] ?: pairs[key] ?: ctx?.let { c -> Pins.missing(c, key)?.also { pairs[key] = it } } else if (key != null && Pairs.isKey(key)) pairs[key] ?: ctx?.let { c -> Pairs.face(c, key)?.also { pairs[key] = it } } else byKey[key]
+    /** The shortcuts Android holds for us, by key. */
+    var pins: Map<String, AppInfo> = emptyMap(); private set
     private val pairs = HashMap<String, AppInfo>()
     private var ctx: Context? = null
     fun byPackage(pkg: String) = all.firstOrNull { it.pkg == pkg && it.user == Process.myUserHandle() }
@@ -179,7 +183,12 @@ object Apps {
 
     fun start(c: Context) {
         val ctx = c.applicationContext; this.ctx = ctx
-        if (started) { if (look(ctx) != drawnLook) reload(ctx); return }
+        if (started) {
+            if (look(ctx) != drawnLook) reload(ctx)
+            // FoldDock may have become the home app since.
+            else if (untold && ctx.getSystemService(LauncherApps::class.java).hasShortcutHostPermission()) { untold = false; reload(ctx, emptySet()) }
+            return
+        }
         started = true
         ctx.getSystemService(LauncherApps::class.java).registerCallback(object : LauncherApps.Callback() {
             override fun onPackageRemoved(p: String, u: UserHandle) = later(ctx, p)
@@ -190,6 +199,9 @@ object Apps {
                 later(ctx, p)
             }
             override fun onPackageChanged(p: String, u: UserHandle) = later(ctx, p)
+            override fun onShortcutsChanged(p: String, l: MutableList<android.content.pm.ShortcutInfo>, u: UserHandle) {
+                if (pins.values.any { it.pkg == p && it.user == u }) later(ctx)
+            }
             override fun onPackagesAvailable(p: Array<out String>, u: UserHandle, r: Boolean) = later(ctx, *p)
             override fun onPackagesUnavailable(p: Array<out String>, u: UserHandle, r: Boolean) = later(ctx, *p)
         }, main)
@@ -209,6 +221,9 @@ object Apps {
     /** What the worker made last, and for which look. Only the worker uses these. */
     private var made: List<AppInfo> = emptyList()
     private var madeLook = ""
+    /** Android wouldn't say which shortcuts it holds. */
+    @Volatile private var untold = false
+    private var madePins: Map<String, AppInfo> = emptyMap()
 
     /** Draws every icon again, or with [only], just those apps' and keeps the rest. */
     fun reload(c: Context, only: Set<String>? = null) {
@@ -231,16 +246,20 @@ object Apps {
                     }.getOrNull()
                 }
             }.sortedBy { it.label.lowercase() }
-            val same = part && list == made
+            // Not being told now doesn't mean they are gone.
+            val held = Pins.load(ctx, list, { icons }, anew = !part).also { untold = it == null } ?: madePins
+            val same = part && list == made && held == madePins
+            madePins = held
             made = list; madeLook = look
             if (!same) main.post {
-                all = list; byKey = list.associateBy { it.key }; pairs.clear(); loaded = true
+                all = list; pins = held; byKey = list.associateBy { it.key }; pairs.clear(); loaded = true
                 listeners.toList().forEach { it() }
             }
         }
     }
 
     fun launch(c: Context, app: AppInfo, from: View? = null) {
+        if (app.pin) { Pins.open(c, app); return }
         if (app.pair.isNotEmpty()) { Pairs.open(c, Pairs.item(app.key)); return }
         val p = Prefs.of(c)
         p.edit().putInt("n_${app.key}", p.getInt("n_${app.key}", 0) + 1).apply()
@@ -254,7 +273,7 @@ object Apps {
 
     /** Opens in a floating window: One UI's pop-up view, Android's freeform mode. */
     fun launchPopup(c: Context, app: AppInfo, cx: Float? = null, cy: Float? = null) {
-        if (app.user != Process.myUserHandle()) { launch(c, app); return }
+        if (app.pin || app.user != Process.myUserHandle()) { launch(c, app); return }
         val b = c.getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds
         val w = (b.width() * if (c.isInner) 0.45f else 0.8f).toInt()
         val h = (b.height() * if (c.isInner) 0.5f else 0.55f).toInt()

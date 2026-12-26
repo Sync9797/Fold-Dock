@@ -131,6 +131,7 @@ class SettingsActivity : Activity() {
         // Only where it shows, so a search or a half-typed name isn't wiped.
         Updater.onChange = { if (at == "updates") fill() else if (at.isEmpty() && Updater.ready != null && !told) { told = true; fill() } }
         Updater.maybeCheck(this)
+        WhatsNew.maybe(this)
     }
     private var told = false
     override fun onPause() { super.onPause(); Updater.onChange = null }
@@ -240,7 +241,7 @@ class SettingsActivity : Activity() {
     private fun updatesPage() {
         newCard()
         val r = Updater.ready; val busy = Updater.progress
-        row("Your version", "FoldDock ${Updater.version(this)}", null)
+        row("Your version", "FoldDock ${Updater.version(this)}", text("What's new", 15f, pal.accent)).setOnClickListener { WhatsNew.show(this) }
         if (r != null) {
             row("Version ${r.version} is ready", when {
                 busy >= 0 -> "Downloading, $busy%"
@@ -417,7 +418,7 @@ class SettingsActivity : Activity() {
     private fun editFolder(i: Item, save: () -> Unit) {
         AlertDialog.Builder(this).setTitle(i.title.ifEmpty { "Folder" }).setItems(arrayOf("Rename", "Choose apps")) { _, n ->
             if (n == 0) ask("Rename folder", i.title) { i.title = it; save() }
-            else pick("Apps in the folder", i.apps.filter { Pairs.isKey(it) }.mapNotNull { Apps[it] } + Apps.visible(this), i.apps.toSet()) { p ->
+            else pick("Apps in the folder", i.apps.filter { Pairs.isKey(it) || Pins.isKey(it) }.mapNotNull { Apps[it] } + Apps.visible(this), i.apps.toSet()) { p ->
                 if (p.size < 2) Toast.makeText(this, "A folder needs at least two apps", Toast.LENGTH_SHORT).show()
                 // Keep the order of those already there.
                 else { val keys = p.map { it.key }; val kept = i.apps.filter { it in keys }; i.apps.clear(); i.apps += kept + (keys - kept.toSet()); save() }
