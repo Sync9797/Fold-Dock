@@ -1,4 +1,4 @@
-- The dock and the taskbar on the home screen now have separate settings, so you can have either, both or neither. Settings, Home screen
-- With the dock hidden, swipe up from the bottom edge of the home screen to show the taskbar
-- Widgets and folders keep their look when the inner screen is turned sideways
-- Turning the phone stays on the page you were on
+- The taskbar slides down off the screen when its timer runs out, when you swipe it down and when you tap elsewhere, instead of vanishing
+- In the app list, drag an app onto a folder to add it, or onto another app to make a folder
+- To put an app on the home screen, drag it up to Home screen at the top of the app list
+- A folder's + button now opens the full app list with its sections, to tick as many apps as you like

@@ -77,14 +77,14 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         runCatching { unregisterReceiver(screen) }
         Prefs.of(this).unregisterOnSharedPreferenceChangeListener(this)
         main.removeCallbacksAndMessages(null)
-        if (::wm.isInitialized) { hidePanel(); hideBar(); dropStrip() }
+        if (::wm.isInitialized) { hidePanel(); hideBar(); slid(); dropStrip() }
         super.onDestroy()
     }
 
     /** Keeps the strip off the lock screen, where it would block the swipe to unlock. */
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
-            if (i?.action == Intent.ACTION_SCREEN_OFF && ::wm.isInitialized) { hidePanel(); hideBar(); dropStrip() } else homeChanged()
+            if (i?.action == Intent.ACTION_SCREEN_OFF && ::wm.isInitialized) { hidePanel(); hideBar(); slid(); dropStrip() } else homeChanged()
         }
     }
     private val locked get() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
@@ -98,7 +98,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
     override fun onConfigurationChanged(c: Configuration) { super.onConfigurationChanged(c); if (::wm.isInitialized) rebuild() }
 
     private fun rebuild() {
-        if (::wm.isInitialized) { hidePanel(); hideBar(); dropStrip() }
+        if (::wm.isInitialized) { hidePanel(); hideBar(); slid(); dropStrip() }
         val d = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
         ctx = createDisplayContext(d).createWindowContext(LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, null)
         wm = ctx.getSystemService(WindowManager::class.java)
@@ -278,11 +278,28 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
 
     // ---- The bar -------------------------------------------------------------------------------
 
-    private val autoHide = Runnable { hideBar() }
+    private val autoHide = Runnable { slideBar() }
     private fun touchTimer() {
         main.removeCallbacks(autoHide)
         val s = Prefs.autoHide(ctx)
         if (s > 0) main.postDelayed(autoHide, s * 1000L)
+    }
+
+    /** The bar on its way off the screen. It no longer counts as open, and touches go through it. */
+    private var sliding: View? = null
+    private fun slid() { sliding?.let { runCatching { wm.removeViewImmediate(it) } }; sliding = null }
+
+    /** Closes the bar by sliding it off the bottom of the screen. */
+    private fun slideBar() {
+        val b = bar ?: return hideBar()
+        slid(); bar = null; hideBar(); sliding = b
+        val lp = b.layoutParams as LayoutParams
+        lp.flags = lp.flags and LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH.inv() or LayoutParams.FLAG_NOT_TOUCHABLE
+        runCatching { wm.updateViewLayout(b, lp) }
+        for (n in 0 until b.childCount) b.getChildAt(n).animate().translationY(b.height.toFloat()).setDuration(220)
+            .setInterpolator(android.view.animation.AccelerateInterpolator()).start()
+        // Timed here, since an animation's own end never comes if the screen turns off.
+        main.postDelayed({ if (sliding === b) slid() }, 240)
     }
 
     private fun hideBar() {
@@ -302,6 +319,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
 
     private fun showBar() {
         if (bar != null || panel != null || !Apps.loaded) return
+        slid()
         val pal = Palette(ctx)
         val row = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(8), dp(14), dp(8)) }
         val most0 = if (ctx.isInner) 48f else 42f
@@ -364,7 +382,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
             private var ends = false to false
             override fun dispatchTouchEvent(e: MotionEvent): Boolean {
                 when (e.actionMasked) {
-                    MotionEvent.ACTION_OUTSIDE -> { dismissedAt = SystemClock.uptimeMillis(); hideBar(); return true }
+                    MotionEvent.ACTION_OUTSIDE -> { dismissedAt = SystemClock.uptimeMillis(); post { if (bar === this) slideBar() }; return true }
                     MotionEvent.ACTION_DOWN -> { y0 = e.rawY; leaving = false; touchTimer()
                         x0 = e.rawX; turned = false; ends = !scroll.canScrollHorizontally(-1) to !scroll.canScrollHorizontally(1) }
                     MotionEvent.ACTION_MOVE -> if (turned) return true
@@ -388,7 +406,14 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
                         super.dispatchTouchEvent(c); c.recycle()
                         return true
                     } else if (leaving) return true
-                    else if (e.rawY - y0 > dp(28) && menu == null) { post { hideBar() }; return true }
+                    else if (e.rawY - y0 > dp(28) && menu == null && dropZones == null) {
+                        // The bar is still there when the finger lifts, which mustn't count as a tap.
+                        turned = true
+                        val c = MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL }
+                        super.dispatchTouchEvent(c); c.recycle()
+                        post { if (bar === this) slideBar() }
+                        return true
+                    }
                     MotionEvent.ACTION_UP -> if (turned) return true else if (leaving || y0 - e.rawY > dp(48) && menu == null && dropZones == null) {
                         if (!leaving) { e.action = MotionEvent.ACTION_CANCEL; super.dispatchTouchEvent(e) }
                         post { hideBar(); performGlobalAction(GLOBAL_ACTION_HOME) }

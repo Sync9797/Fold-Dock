@@ -32,6 +32,8 @@ class IconView(c: Context, private val maxIcon: Int, showLabel: Boolean, onWallp
     /** Null outside selection; otherwise whether this one is ticked. */
     var picked: Boolean? = null
         set(v) { field = v; isSelected = v == true; invalidate() }
+    /** The app this shows in the drawer, for finding what a dragged app is over. */
+    var app: String? = null
     /** Shown inside the dot when above 0. */
     private var number = 0
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = DOT }

@@ -66,6 +66,12 @@ class HomeActivity : Activity() {
     private var folderGrid: SortGrid? = null
     /** The open folder an app is being dragged around in, until it is dragged out. */
     private var sorting: SortGrid? = null
+    /** An app is being dragged around in the drawer. */
+    private var carrying = false
+    /** It was dragged out of a folder there. */
+    private var carriedOut = false
+    /** Where to take an app to put it on the home screen. */
+    private lateinit var leave: TextView
     private var drawerOpen = false
     private var extraPage = false
     private var prefsSeen = ""
@@ -292,11 +298,16 @@ class HomeActivity : Activity() {
         }
         drawer.visibility = View.INVISIBLE
         root.addView(drawer, FrameLayout.LayoutParams(-1, -1))
+        leave = TextView(this).apply {
+            text = "Home screen"; textSize = 16f; gravity = Gravity.CENTER; setTextColor(pal.text); elevation = dp(3).toFloat()
+            background = rounded(pal.raised, dp(24).toFloat()); visibility = View.GONE
+        }
+        root.addView(leave, FrameLayout.LayoutParams(dp(180), dp(48), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         root.setOnApplyWindowInsetsListener { _, wi ->
             val i = wi.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             column.setPadding(i.left, i.top + dp(8), i.right, i.bottom)
             insets = i; edit?.setPadding(i.left, i.top, i.right, i.bottom)
-            (remove.layoutParams as FrameLayout.LayoutParams).topMargin = i.top + dp(8)
+            for (v in listOf(remove, leave)) (v.layoutParams as FrameLayout.LayoutParams).topMargin = i.top + dp(8)
             if (Prefs.drawerDark(this)) drawer.topInset = i.top else (drawer.layoutParams as FrameLayout.LayoutParams).topMargin = i.top
             drawer.bottomInset(i.bottom)
             root.requestLayout()
@@ -513,8 +524,8 @@ class HomeActivity : Activity() {
 
     private fun startDrag(v: View, d: Drag) {
         val grid = if (d.folder != null) folderGrid else if (d.fresh) drawer.grid else null
-        // The lock is for the home screen, so folders in the drawer can still be put in order.
-        if (Prefs.locked(this) && (grid == null || d.folder != null)) { Toast.makeText(this, "The home screen is locked. Unlock it in FoldDock settings", Toast.LENGTH_SHORT).show(); return }
+        // The lock is for the home screen, so apps can still be moved in the drawer.
+        if (Prefs.locked(this) && !d.fresh) { Toast.makeText(this, "The home screen is locked. Unlock it in FoldDock settings", Toast.LENGTH_SHORT).show(); return }
         val shadow = object : View.DragShadowBuilder(v) {
             override fun onProvideShadowMetrics(size: Point, touch: Point) {
                 super.onProvideShadowMetrics(size, touch); touch.set(size.x / 2, size.y / 2)
@@ -523,10 +534,29 @@ class HomeActivity : Activity() {
         closeFrame()
         if (v.startDragAndDrop(ClipData.newPlainText("item", ""), shadow, d, View.DRAG_FLAG_OPAQUE)) {
             if (grid != null) { sorting = grid; grid.lift(d.item.key!!); return }
+            if (d.fresh) { carry(false); return }
             if (!d.fresh && d.folder == null) v.alpha = 0.25f
             closeDrawer(false); closeFolder()
         }
     }
+
+    private fun carry(out: Boolean) {
+        carrying = true; carriedOut = out
+        leave.visibility = if (Prefs.locked(this)) View.GONE else View.VISIBLE
+    }
+    private fun putDown() { carrying = false; leaving(false); drawer.dragDone(); leave.visibility = View.GONE }
+
+    /** Resting at the top takes the app out of the drawer, to be placed on the home screen. */
+    private var going = false
+    private val toHome = Runnable { if (carrying) { putDown(); closeDrawer(false) } }
+    private fun leaving(on: Boolean) {
+        if (going == on) return
+        going = on
+        val pal = Palette(this)
+        leave.background = rounded(if (on) pal.accent else pal.raised, dp(24).toFloat()); leave.setTextColor(if (on) pal.surface else pal.text)
+        main.removeCallbacks(toHome); if (on) main.postDelayed(toHome, 300)
+    }
+    private fun atTop(y: Float) = leave.visibility == View.VISIBLE && y < maxOf(leave.bottom + dp(8), drawer.ceiling())
 
     private fun showMenu(v: View, rows: List<Pair<String, () -> Unit>>) =
         showMenu(v, menuView(this, rows.map { (l, a) -> l to { popup?.dismiss(); a() } }), 0)
@@ -763,10 +793,16 @@ class HomeActivity : Activity() {
             DragEvent.ACTION_DRAG_LOCATION -> {
                 sorting?.let { g ->
                     if (g.holds(e.x, e.y)) { g.move(d.item.key!!, e.x, e.y); return true }
-                    if (Prefs.locked(this)) return true
-                    // Dragged out: from here on it goes to the home screen.
+                    if (Prefs.locked(this) && d.folder != null) return true
+                    // Dragged out: from here on it goes to the home screen, or first to the list if the folder is in the drawer.
                     sorting = null; g.settle()
-                    if (d.folder != null) closeFolder() else closeDrawer(false)
+                    if (d.folder != null) closeFolder() else { drawer.closeFolder(); carry(true) }
+                }
+                if (carrying) {
+                    val top = atTop(e.y)
+                    leaving(top)
+                    if (top) drawer.dragDone() else drawer.dragOver(d.item.key!!, e.x, e.y)
+                    return true
                 }
                 val side = if (e.x < dp(28)) -1 else if (e.x > root.width - dp(28)) 1 else 0
                 if (side != edge) { edge = side; main.removeCallbacks(turnPage); if (side != 0) main.postDelayed(turnPage, 500) }
@@ -790,6 +826,11 @@ class HomeActivity : Activity() {
                     else { val rest = d.folder.apps - g.keys.toSet(); d.folder.apps.clear(); d.folder.apps += g.keys + rest }
                     return true
                 }
+                if (carrying) {
+                    val out = carriedOut; val top = atTop(e.y)
+                    if (top) { putDown(); addToHome(d.item) } else { drawer.dragOver(d.item.key!!, e.x, e.y); drawer.dropHere(d.item.key!!, out); putDown() }
+                    return true
+                }
                 if (overRemove(e.x, e.y)) removeItem(d.item, d.folder)
                 else locate(e.x, e.y)?.let { (p, g, l) -> 
                     val onto = if (p < 0) null else stackTarget(d, p, g, l)
@@ -798,7 +839,7 @@ class HomeActivity : Activity() {
                     else { drop(d, p, originCell(g, l, d.item)); if (d.item.type == Item.WIDGET || d.item.w * d.item.h > 1) moved = d.item } }
             }
             DragEvent.ACTION_DRAG_ENDED -> {
-                sorting?.settle(); sorting = null
+                sorting?.settle(); sorting = null; if (carrying) putDown()
                 edge = 0; main.removeCallbacks(turnPage); extraPage = false
                 remove.visibility = View.GONE; clearHover(); commit()
                 // A widget or large folder that was just moved keeps its handles, to be resized where it landed.
