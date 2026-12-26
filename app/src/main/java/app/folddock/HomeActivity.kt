@@ -388,7 +388,9 @@ class HomeActivity : Activity() {
         val tint = getColor(android.R.color.system_accent2_600)
         fun pill() = LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
-            background = rounded(tint and 0xFFFFFF or (0x99 shl 24), dp(27).toFloat()).apply { setStroke(dp(1), 0x40FFFFFF) }
+            // Over Samsung's blur, less colour is enough to read by.
+            val blurred = Prefs.blur(context) == 0 && Glass.put(this, Prefs.of(context).getInt("drawer_blur", 60) * 2, tint and 0xFFFFFF or (0x33 shl 24), dp(27).toFloat())
+            background = rounded(tint and 0xFFFFFF or ((if (blurred) 0x59 else 0x99) shl 24), dp(27).toFloat()).apply { setStroke(dp(1), 0x40FFFFFF) }
         }
         fun button(icon: Int, label: String, go: () -> Unit) = ImageView(context).apply {
             setImageResource(icon); contentDescription = label; setPadding(dp(12), dp(12), dp(12), dp(12)); setOnClickListener { go() }

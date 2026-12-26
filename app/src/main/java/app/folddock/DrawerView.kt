@@ -105,7 +105,8 @@ class DrawerView(
         search.apply {
             hint = "Search apps"; setSingleLine()
             setTextColor(pal.text); setHintTextColor(pal.faint)
-            background = rounded(pal.raised, dp(26).toFloat())
+            // The drawer's blur shows through.
+            background = rounded(if (Prefs.blurs(c)) pal.raised and 0xFFFFFF or (0x99 shl 24) else pal.raised, dp(26).toFloat())
             setPadding(dp(22), 0, dp(22), 0)
             imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_EXTRACT_UI
             addTextChangedListener(object : TextWatcher {
@@ -144,7 +145,7 @@ class DrawerView(
         }
         shelf.apply {
             isHorizontalScrollBarEnabled = false; isFillViewport = true; visibility = GONE; setPadding(dp(10), 0, dp(10), 0); clipToPadding = false
-            addView(LinearLayout(c).apply { gravity = if (thumb) android.view.Gravity.END else android.view.Gravity.START })
+            addView(android.widget.GridLayout(c))
         }
         if (!thumb) {
             addView(beyond)
@@ -165,6 +166,8 @@ class DrawerView(
             }
         } else {
             val lm = GridLayoutManager(c, cols, RecyclerView.VERTICAL, thumb)
+            // The folders and section bar can take some of its height as it opens. It should still start at its start.
+            list.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob -> if (b - t != ob - ot && lm.findFirstVisibleItemPosition() == 0) list.post { lm.scrollToPositionWithOffset(0, 0) } }
             lm.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
                 override fun getSpanSize(p: Int) = if (entries.getOrNull(p) is String) cols else 1
             }
@@ -184,7 +187,7 @@ class DrawerView(
     override fun onAttachedToWindow() { super.onAttachedToWindow(); Apps.observe(observer); refresh() }
     override fun onDetachedFromWindow() { Apps.unobserve(observer); super.onDetachedFromWindow() }
 
-    private fun rowsThatFit() = ((if (thumb) room.height - dp(64 + 24) - (if (shelf.visibility == VISIBLE) dp(98) else 0) else list.height) / dp(96)).coerceAtLeast(1)
+    private fun rowsThatFit() = ((if (thumb) room.height - dp(64 + 24) - (if (shelf.visibility == VISIBLE) dp(98) * shelfRows else 0) else list.height) / dp(96)).coerceAtLeast(1)
 
     fun reset() { closeFolder(); tab = last; sought = false; picked = null; filling = null; searching = false; if (search.text.isNotEmpty()) search.setText(""); list.scrollToPosition(0); hideKeyboard(); refresh() }
     /** Says what the next tap is for, or null for the usual text. */
@@ -339,14 +342,24 @@ class DrawerView(
         DrawerFolders.save(context, DrawerFolders.list(context).onEach { it.apps -= a.key }); changed()
     }
 
+    private var shelfRows = 1
+
+    /** Among all apps, folders that don't fit in one row go on in a second. Past that, or in a section, they scroll sideways. */
     private fun drawShelf(show: List<DrawerFolder>) {
-        val row = shelf.getChildAt(0) as LinearLayout
+        val row = shelf.getChildAt(0) as android.widget.GridLayout
+        val tall = if (height > 0) height else resources.displayMetrics.heightPixels
+        shelfRows = if (tab == null && show.size > cols && tall > dp(520)) 2 else 1
+        shelf.layoutParams = shelf.layoutParams.apply { height = dp(98) * shelfRows }
         row.removeAllViews()
         shelf.visibility = if (show.isEmpty()) GONE else VISIBLE
         val wide = (if (width > 0) width else resources.displayMetrics.widthPixels) - dp(20)
         // When there are more than fit, half of the next one shows that the row scrolls.
-        val cell = if (show.size > cols) (wide / (cols + 0.5f)).toInt() else wide / cols
-        show.forEach { f ->
+        val scrolls = show.size > cols * shelfRows
+        val cell = if (scrolls) (wide / (cols + 0.5f)).toInt() else wide / cols
+        show.forEachIndexed { n, f ->
+            // Scrolling, they run down and then across, so the first ones are all on screen. Otherwise a part-filled row leans towards the thumb.
+            val line = if (scrolls) n % shelfRows else n / cols
+            val at = if (scrolls) n / shelfRows else n % cols + if (thumb) (cols - (show.size - line * cols)).coerceAtLeast(0) else 0
             val apps = inside(f)
             row.addView(icon().apply {
                 bind(f.name, folderBitmap(context, apps.map { it.key }), apps.any { it.pkg in Apps.dotted })
@@ -357,7 +370,7 @@ class DrawerView(
                 }
                 // The panel over other apps can't show the dialogs these need.
                 if (overWallpaper) setOnLongClickListener { onFolder?.invoke(f, this); true }
-            }, LayoutParams(cell, dp(98)))
+            }, android.widget.GridLayout.LayoutParams(android.widget.GridLayout.spec(line), android.widget.GridLayout.spec(at)).apply { width = cell; height = dp(98) })
         }
     }
 

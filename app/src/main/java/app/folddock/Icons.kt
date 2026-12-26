@@ -180,15 +180,51 @@ class IconFactory(private val c: Context) {
         chosen?.let { own(it) }?.let { return it }
         val own = pack?.icon(a.componentName)
         val bmp = when {
-            own is AdaptiveIconDrawable -> shaped { adaptive(it, own) }
-            own != null && reshapePack -> shaped { onPlate(it, own) }
-            own != null -> plain(own)
-            pack != null && pack.backs.isNotEmpty() -> dressed(pack, a)
-            else -> normal(a.getIcon(density))
+            own != null -> packed(own)
+            else -> matched(a)
+                ?: if (pack != null && pack.backs.isNotEmpty()) dressed(pack, a) else normal(a.getIcon(density))
         }
         if (a.user == Process.myUserHandle()) return bmp
         return plain(c.packageManager.getUserBadgedIcon(BitmapDrawable(c.resources, bmp), a.user))
     }
+
+    private fun packed(d: Drawable) = when {
+        d is AdaptiveIconDrawable -> shaped { adaptive(it, d) }
+        reshapePack -> shaped { onPlate(it, d) }
+        else -> plain(d)
+    }
+
+    /** How the pack's icons look, or themed ones, for apps those leave out. Null when they have no look in common. */
+    private val style by lazy {
+        val pack = pack
+        if (!Prefs.matchIcons(c)) null
+        else if (pack != null) runCatching {
+            val names = pack.names; val step = (names.size / 24).coerceAtLeast(1)
+            IconStyle.of(names.filterIndexed { i, _ -> i % step == 0 }.take(24).mapNotNull { n -> pack.drawable(n)?.let { packed(it) } })
+        }.onFailure { Log.w("FoldDock", "icon style", it) }.getOrNull()
+        else if (themed) IconStyle(size, shaped { it.drawColor(pal.iconBg) }, pal.iconBg, pal.iconFg, .5f) else null
+    }
+
+    /** Kept between reloads until the app or the look changes. Only icons in one look are kept. */
+    private fun matched(a: LauncherActivityInfo): Bitmap? {
+        val s = style ?: return null
+        val at = runCatching { c.packageManager.getPackageInfo(a.applicationInfo.packageName, 0).lastUpdateTime }.getOrDefault(0)
+        val look = "${Prefs.pack(c)} ${Prefs.shape(c)} $themed $reshapePack ${pal.iconBg} ${pal.iconFg}"
+        synchronized(kept) {
+            if (look != keptLook) { kept.clear(); keptLook = look }
+            kept["${a.componentName.flattenToShortString()} $at"]?.let { return it }
+        }
+        val b = raw(a).takeIf { pack != null || (it as? AdaptiveIconDrawable)?.monochrome == null }?.let { s.draw(it) } ?: return null
+        synchronized(kept) { if (look == keptLook) kept["${a.componentName.flattenToShortString()} $at"] = b }
+        return b
+    }
+
+    private companion object { val kept = HashMap<String, Bitmap>(); var keptLook = "" }
+
+    /** The icon as the app has it. Samsung's themes put what [LauncherActivityInfo.getIcon] gives on a plate of their own. */
+    private fun raw(a: LauncherActivityInfo): Drawable = runCatching {
+        c.packageManager.getResourcesForApplication(a.applicationInfo).getDrawableForDensity(a.activityInfo.iconResource, density, null)
+    }.getOrNull() ?: a.getIcon(density)
 
     private fun normal(d: Drawable) = when {
         d is AdaptiveIconDrawable -> shaped { adaptive(it, d) }
@@ -229,7 +265,9 @@ class IconFactory(private val c: Context) {
     private fun dressed(p: IconPack, a: LauncherActivityInfo) = canvas { cv ->
         val back = p.drawable(p.backs[abs(a.componentName.hashCode()) % p.backs.size])
         cv.saveLayer(full, null)
-        BitmapDrawable(c.resources, normal(a.getIcon(density))).into(cv, p.scale)
+        // The pack brings the plate, so an older icon doesn't get another.
+        val d = if (back != null) raw(a) else a.getIcon(density)
+        BitmapDrawable(c.resources, if (back != null && d !is AdaptiveIconDrawable) plain(d) else normal(d)).into(cv, p.scale)
         p.drawable(p.mask)?.let { m ->
             cv.saveLayer(full, Paint().apply { blendMode = BlendMode.DST_OUT }); m.into(cv); cv.restore()
         }

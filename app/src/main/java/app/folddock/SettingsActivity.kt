@@ -465,6 +465,7 @@ class SettingsActivity : Activity() {
         row("Rename an app or change its icon", "Hold it on the home screen or in the drawer, then choose Edit", null)
         newCard()
         toggle("Themed icons", "themed", false, "Tints icons to match your wallpaper, where the app supports it") { Apps.reload(this) }
+        toggle("Match missing icons", "match_icons", true, "Redraws apps your icon pack or themed icons leave out, so they look like the rest") { Apps.reload(this) }
         toggle("Shape older icons", "reshape", true, "Gives apps without a modern icon the same outline") { Apps.reload(this) }
         toggle("Shape icon pack icons", "reshape_pack", false, "Most packs have their own outline, so this is usually best off") { Apps.reload(this) }
     }

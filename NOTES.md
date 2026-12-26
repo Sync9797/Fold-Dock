@@ -1,1 +1,4 @@
-- An app in a folder in the app list now shows only in that folder, and no longer by itself in other sections. Search still finds it. Moving an app to another section takes it out of its folder
+- Apps your icon pack leaves out are now redrawn to look like the rest of the pack, with the same outline, background and colours. Themed icons do the same for apps that don't support them. Turn it off under Icons, Match missing icons
+- The search bars on the home screen have Samsung's blur behind them, and the app list's blur shows through its search box
+- In All apps, folders that don't fit in one row go on in a second row. If two rows still aren't enough, they scroll sideways
+- Fixed: the last row of the app list could be slightly cut off when it opened

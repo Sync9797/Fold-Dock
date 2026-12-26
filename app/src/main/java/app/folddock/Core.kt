@@ -89,6 +89,8 @@ object Prefs {
     fun folderCols(c: Context) = of(c).getInt("folder_cols", 0)
     fun shape(c: Context) = of(c).getString("shape", "squircle")!!
     fun pack(c: Context) = of(c).getString("icon_pack", "")!!
+    /** Redraws apps the icon pack or themed icons leave out. */
+    fun matchIcons(c: Context) = of(c).getBoolean("match_icons", true)
     fun reshape(c: Context) = of(c).getBoolean("reshape", true)
     fun reshapePack(c: Context) = of(c).getBoolean("reshape_pack", false)
     val sorts = linkedMapOf("az" to "A to Z", "za" to "Z to A", "used" to "Most used first", "new" to "Newest first", "category" to "Grouped by section")
@@ -186,7 +188,7 @@ object Apps {
 
     /** Everything icons depend on, including the date because packs have calendar icons. */
     private fun look(c: Context) = listOf(c.isDark, Prefs.themed(c), Prefs.shape(c), Prefs.pack(c), Prefs.reshape(c),
-        Prefs.reshapePack(c), Palette(c).iconBg, java.time.LocalDate.now()).toString()
+        Prefs.reshapePack(c), Prefs.matchIcons(c), Palette(c).iconBg, java.time.LocalDate.now()).toString()
     private var drawnLook = ""
 
     fun reload(c: Context) {
