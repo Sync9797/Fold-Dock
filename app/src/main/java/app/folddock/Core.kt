@@ -1,0 +1,483 @@
+package app.folddock
+
+import android.app.ActivityOptions
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
+import android.content.pm.LauncherApps
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.RectF
+import android.os.Handler
+import android.os.Looper
+import android.os.Process
+import android.os.UserHandle
+import android.os.UserManager
+import android.provider.MediaStore
+import android.net.Uri
+import android.view.View
+import android.widget.Toast
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+
+fun Context.dp(v: Number): Int = (v.toFloat() * resources.displayMetrics.density + 0.5f).toInt()
+fun View.dp(v: Number): Int = context.dp(v)
+
+/**
+ * The Fold's inner screen is ~670dp wide; the cover screen is ~380dp. A large screen zoom takes the inner one
+ * below 600, so a nearly square screen counts too.
+ */
+val Context.isInner: Boolean get() = resources.configuration.run {
+    smallestScreenWidthDp >= 600 || smallestScreenWidthDp >= 480 &&
+        maxOf(screenWidthDp, screenHeightDp) < minOf(screenWidthDp, screenHeightDp) * 1.5f
+}
+val Context.isDark: Boolean
+    get() = when (Prefs.of(this).getString("theme", "auto")) {
+        "light" -> false
+        "dark" -> true
+        else -> resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    }
+
+class Palette(c: Context, dark: Boolean = c.isDark) {
+    val surface = c.getColor(if (dark) android.R.color.system_neutral1_900 else android.R.color.system_neutral1_50)
+    val raised = c.getColor(if (dark) android.R.color.system_neutral1_800 else android.R.color.system_neutral1_100)
+    val text = c.getColor(if (dark) android.R.color.system_neutral1_50 else android.R.color.system_neutral1_900)
+    val faint = c.getColor(if (dark) android.R.color.system_neutral2_300 else android.R.color.system_neutral2_600)
+    val accent = c.getColor(if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600)
+    /** One UI's taskbar: slightly see-through with a hairline edge. */
+    val glass = (if (dark) 0x1B1B21 else 0xF5F5FA) or ((Prefs.of(c).getInt("bar_solid", 90) * 255 / 100) shl 24)
+    val glassEdge = if (dark) 0x40FFFFFF else 0x24000000
+    val iconBg = c.getColor(if (dark) android.R.color.system_accent1_800 else android.R.color.system_accent1_100)
+    val iconFg = c.getColor(if (dark) android.R.color.system_accent1_100 else android.R.color.system_accent1_800)
+}
+
+object Prefs {
+    fun of(c: Context): SharedPreferences = c.getSharedPreferences("prefs", Context.MODE_PRIVATE)
+
+    /** One UI's "cover screen mirroring": both screens share one layout, and unfolding shows two pages at once. */
+    fun mirror(c: Context) = of(c).getBoolean("mirror", false)
+    /** Which saved layout this screen uses. */
+    fun slot(c: Context) = if (c.isInner && !mirror(c)) "inner" else "cover"
+    /** Home pages visible side by side. */
+    fun span(c: Context) = if (c.isInner && mirror(c)) 2 else 1
+
+    fun defCols(s: String) = if (s == "inner") 8 else 6
+    fun defRows(s: String) = if (s == "inner") 8 else 6
+    fun cols(c: Context, s: String = slot(c)) = of(c).getInt("cols_$s", defCols(s))
+    fun rows(c: Context, s: String = slot(c)) = of(c).getInt("rows_$s", defRows(s))
+    fun dock(c: Context, s: String = slot(c)) = of(c).getInt("dock_$s", if (s == "inner") 7 else 5)
+    fun twoBars(c: Context) = of(c).getBoolean("bar_two", true)
+    fun taskbarHere(c: Context) = of(c).getBoolean(if (c.isInner) "taskbar_inner" else "taskbar_cover", true)
+    fun themed(c: Context) = of(c).getBoolean("themed", false)
+    fun locked(c: Context) = of(c).getBoolean("locked", false)
+    /** "clear" is bare icons, "bar" looks like the taskbar, "off" hides it. */
+    fun dockLook(c: Context) = of(c).getString("dock_look", if (of(c).getBoolean("show_dock", true)) "clear" else "off")!!
+    /** Which searches the home screen offers: "both", "google", "apps" or "off". */
+    fun searchBar(c: Context) = of(c).getString("search_bar", if (of(c).getBoolean("show_search", true)) "both" else "off")!!
+    /** Size and typeface of app names. */
+    fun nameSize(c: Context) = 12f * of(c).getInt("name_size", 100) / 100
+    val fonts = linkedMapOf("" to "Phone's own", "sans-serif-medium" to "Medium", "sans-serif-light" to "Light", "sans-serif-condensed" to "Condensed",
+        "serif" to "Serif", "monospace" to "Monospace", "casual" to "Casual", "cursive" to "Handwritten")
+    fun font(c: Context): android.graphics.Typeface? = of(c).getString("font", "")!!.let { if (it.isEmpty()) null else android.graphics.Typeface.create(it, 0) }
+    fun folderCols(c: Context) = of(c).getInt("folder_cols", 0)
+    fun shape(c: Context) = of(c).getString("shape", "squircle")!!
+    fun pack(c: Context) = of(c).getString("icon_pack", "")!!
+    fun reshape(c: Context) = of(c).getBoolean("reshape", true)
+    fun reshapePack(c: Context) = of(c).getBoolean("reshape_pack", false)
+    fun sort(c: Context) = of(c).getString("sort", "az")!!
+    fun paged(c: Context) = of(c).getString("drawer", "vertical") == "pages"
+    private fun canBlur(c: Context) = c.getSystemService(android.view.WindowManager::class.java).isCrossWindowBlurEnabled
+    /** Blur behind the drawer in pixels, or 0 where the phone has window blurs off (some do in power saving). */
+    fun blur(c: Context) = if (canBlur(c)) c.dp(of(c).getInt("drawer_blur", 60) * 0.6f) else 0
+    /** Without blur the wallpaper is busier behind the names, so cover more of it. */
+    fun drawerSolid(c: Context) = of(c).getInt("drawer_solid", if (blur(c) > 0) 45 else 75)
+    fun drawerDark(c: Context) = c.isDark || of(c).getString("drawer_tone", "dark") == "dark"
+    /** Apps fill up from the bottom edge, within reach of a thumb. */
+    fun thumb(c: Context) = of(c).getString("drawer_from", "bottom") == "bottom"
+    fun drawerCols(c: Context) = of(c).getInt(if (c.isInner) "drawer_inner" else "drawer_cover", if (c.isInner) 7 else 4)
+    fun gesture(c: Context, which: String) = of(c).getString("g_$which",
+        when (which) { "double" -> "lock"; "down" -> "notifications"; else -> "none" })!!
+    fun iconScale(c: Context) = of(c).getInt("icon_scale", 100) / 100f
+    fun labels(c: Context) = of(c).getBoolean("labels", true)
+    fun stripExtra(c: Context) = of(c).getInt("strip_extra", 16)
+    fun stripWidth(c: Context) = of(c).getInt("strip_width", 100)
+    fun autoHide(c: Context) = of(c).getInt("auto_hide", 4)
+    fun recents(c: Context) = of(c).getInt("recents", 3)
+}
+
+data class AppInfo(
+    val component: ComponentName, val user: UserHandle, val key: String,
+    val label: String, val icon: Bitmap, val category: String, val installed: Long,
+) {
+    val pkg: String get() = component.packageName
+}
+
+/** Installed apps with rendered icons. Loaded off the main thread, observed on it. */
+object Apps {
+    var all: List<AppInfo> = emptyList(); private set
+    var loaded = false; private set
+    var dotted: Set<String> = emptySet(); private set
+    private var byKey: Map<String, AppInfo> = emptyMap()
+    private val listeners = LinkedHashSet<() -> Unit>()
+    private val worker = Executors.newSingleThreadExecutor()
+    private val main = Handler(Looper.getMainLooper())
+    private var started = false
+
+    operator fun get(key: String?) = byKey[key]
+    fun byPackage(pkg: String) = all.firstOrNull { it.pkg == pkg && it.user == Process.myUserHandle() }
+    fun observe(l: () -> Unit) { listeners += l }
+    fun unobserve(l: () -> Unit) { listeners -= l }
+
+    /** Notifications per package, when the dots show numbers. */
+    var counts: Map<String, Int> = emptyMap(); private set
+    fun setDots(m: Map<String, Int>, numbers: Boolean) { val n = if (numbers) m else emptyMap(); val d = m.keys.toSet(); if (d != dotted || n != counts) { dotted = d; counts = n; listeners.toList().forEach { it() } } }
+
+    fun start(c: Context) {
+        val ctx = c.applicationContext
+        if (started) { if (look(ctx) != drawnLook) reload(ctx); return }
+        started = true
+        ctx.getSystemService(LauncherApps::class.java).registerCallback(object : LauncherApps.Callback() {
+            override fun onPackageRemoved(p: String, u: UserHandle) = reload(ctx)
+            override fun onPackageAdded(p: String, u: UserHandle) {
+                // Remembered until the home screen next draws, in case it isn't running.
+                if (Prefs.of(ctx).getBoolean("add_new", false)) Prefs.of(ctx).edit()
+                    .putStringSet("n_new", Prefs.of(ctx).getStringSet("n_new", emptySet())!! + p).apply()
+                reload(ctx)
+            }
+            override fun onPackageChanged(p: String, u: UserHandle) = reload(ctx)
+            override fun onPackagesAvailable(p: Array<out String>, u: UserHandle, r: Boolean) = reload(ctx)
+            override fun onPackagesUnavailable(p: Array<out String>, u: UserHandle, r: Boolean) = reload(ctx)
+        }, main)
+        reload(ctx)
+    }
+
+    /** Everything icons depend on, including the date because packs have calendar icons. */
+    private fun look(c: Context) = listOf(c.isDark, Prefs.themed(c), Prefs.shape(c), Prefs.pack(c), Prefs.reshape(c),
+        Prefs.reshapePack(c), Palette(c).iconBg, java.time.LocalDate.now()).toString()
+    private var drawnLook = ""
+
+    fun reload(c: Context) {
+        val ctx = c.applicationContext
+        drawnLook = look(ctx)
+        worker.execute {
+            val la = ctx.getSystemService(LauncherApps::class.java)
+            val um = ctx.getSystemService(UserManager::class.java)
+            val icons = IconFactory(ctx)
+            val cats = Sections.Sorter(ctx)
+            val list = la.profiles.flatMap { user ->
+                val serial = um.getSerialNumberForUser(user)
+                runCatching { la.getActivityList(null, user) }.getOrDefault(emptyList()).mapNotNull { a ->
+                    runCatching {
+                        val key = "${a.componentName.flattenToString()}#$serial"
+                        AppInfo(a.componentName, user, key,
+                            Own.name(ctx, key) ?: a.label.toString(), icons.render(a, Own.icon(ctx, key)), cats.sort(a.applicationInfo, a.label.toString()), a.firstInstallTime)
+                    }.getOrNull()
+                }
+            }.sortedBy { it.label.lowercase() }
+            main.post {
+                all = list; byKey = list.associateBy { it.key }; loaded = true
+                listeners.toList().forEach { it() }
+            }
+        }
+    }
+
+    fun launch(c: Context, app: AppInfo, from: View? = null) {
+        val p = Prefs.of(c)
+        p.edit().putInt("n_${app.key}", p.getInt("n_${app.key}", 0) + 1).apply()
+        val opts = from?.let { ActivityOptions.makeClipRevealAnimation(it, 0, 0, it.width, it.height) }?.toBundle()
+        try {
+            c.getSystemService(LauncherApps::class.java).startMainActivity(app.component, app.user, null, opts)
+        } catch (e: Exception) {
+            Toast.makeText(c, "Couldn't open ${app.label}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /** Opens in a floating window: One UI's pop-up view, Android's freeform mode. */
+    fun launchPopup(c: Context, app: AppInfo, cx: Float? = null, cy: Float? = null) {
+        if (app.user != Process.myUserHandle()) { launch(c, app); return }
+        val b = c.getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds
+        val w = (b.width() * if (c.isInner) 0.45f else 0.8f).toInt()
+        val h = (b.height() * if (c.isInner) 0.5f else 0.55f).toInt()
+        // Centred on the drop point, clear of the status and gesture bars.
+        val x = ((cx ?: (b.width() / 2f)) - w / 2f).toInt().coerceIn(0, b.width() - w)
+        val y = ((cy ?: (b.height() / 2f)) - h / 2f).toInt().coerceIn(c.dp(40), b.height() - h - c.dp(40))
+        val opts = ActivityOptions.makeBasic().setLaunchBounds(android.graphics.Rect(x, y, x + w, y + h)).toBundle()
+        // There is no public setter for this; 5 is WINDOWING_MODE_FREEFORM.
+        opts.putInt("android.activity.windowingMode", 5)
+        try {
+            c.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                .setComponent(app.component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), opts)
+        } catch (e: Exception) { launch(c, app) }
+    }
+
+    /** Opens two apps in split screen, [first] on the left or top. */
+    fun launchSplit(c: Context, first: AppInfo, second: AppInfo) {
+        if (first.key == second.key) { launch(c, second); return }
+        c.startActivity(Intent(c, SplitActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            .putExtra(SplitActivity.CURRENT, first.key).putExtra(SplitActivity.BESIDE, second.key))
+    }
+
+    fun hidden(c: Context): Set<String> = Prefs.of(c).getStringSet("hidden", emptySet())!!
+    fun hide(c: Context, key: String) = Prefs.of(c).edit().putStringSet("hidden", hidden(c) + key).apply()
+    fun visible(c: Context): List<AppInfo> { val h = hidden(c); return all.filter { it.key !in h } }
+
+    /** Drawer apps in the order chosen in settings. */
+    fun sorted(c: Context): List<AppInfo> {
+        val p = Prefs.of(c)
+        return when (Prefs.sort(c)) {
+            "za" -> visible(c).reversed()
+            "used" -> visible(c).sortedByDescending { p.getInt("n_${it.key}", 0) }
+            "new" -> visible(c).sortedByDescending { it.installed }
+            "category" -> {
+                val on = Sections.list(c).filter { it.on }.map { it.id }
+                val set = on.toSet()
+                visible(c).sortedBy { on.indexOf(Sections.of(c, it, set)) }
+            }
+            else -> visible(c)
+        }
+    }
+
+    fun mostUsed(c: Context, n: Int): List<AppInfo> {
+        val p = Prefs.of(c)
+        return visible(c).map { it to p.getInt("n_${it.key}", 0) }.filter { it.second > 0 }
+            .sortedByDescending { it.second }.take(n).map { it.first }
+    }
+}
+
+/** Something placed on the home screen. [page] == DOCK puts it in the dock. */
+class Item(
+    val type: String, var page: Int = 0, var x: Int = 0, var y: Int = 0,
+    var w: Int = 1, var h: Int = 1, val key: String? = null, var widget: Int = 0,
+    var title: String = "", val apps: MutableList<String> = mutableListOf(),
+) {
+    /** Exact place in cells, for widgets off the grid or lying over something. [x], [y], [w] and [h] then cover it. */
+    var frame: RectF? = null
+    /** Higher is nearer the front, where things overlap. */
+    var z = 0
+    fun rect() = frame?.let { RectF(it) } ?: RectF(x.toFloat(), y.toFloat(), (x + w).toFloat(), (y + h).toFloat())
+
+    /** The widgets here. A stack lists them all in [apps], and [widget] is the one on top. */
+    var stack: List<Int>
+        get() = if (type != WIDGET) emptyList() else apps.mapNotNull { it.toIntOrNull() }.ifEmpty { listOf(widget) }
+        set(v) { apps.clear(); if (v.size > 1) apps += v.map { it.toString() }; if (widget !in v) widget = v.first() }
+
+    fun json() = JSONObject().put("t", type).put("p", page).put("x", x).put("y", y).put("w", w).put("h", h)
+        .put("k", key).put("i", widget).put("n", title).put("a", JSONArray(apps))
+        .apply { if (z != 0) put("z", z); frame?.let { f -> put("f", JSONArray(listOf(f.left, f.top, f.right, f.bottom).map { it.toDouble() })) } }
+
+    companion object {
+        const val DOCK = -1
+        /** The taskbar's second page: more apps, or one widget four wide and one tall. */
+        const val DOCK2 = -2
+        const val APP = "app"; const val FOLDER = "folder"; const val WIDGET = "widget"
+        /** Takes no room, and only keeps an empty page from closing. */
+        const val BLANK = "blank"
+        fun from(o: JSONObject): Item {
+            val a = o.optJSONArray("a") ?: JSONArray()
+            return Item(o.getString("t"), o.getInt("p"), o.getInt("x"), o.getInt("y"), o.getInt("w"), o.getInt("h"),
+                if (o.isNull("k")) null else o.optString("k"), o.optInt("i"), o.optString("n"),
+                MutableList(a.length()) { a.getString(it) }).apply {
+                z = o.optInt("z")
+                o.optJSONArray("f")?.let { f -> frame = RectF(f.getDouble(0).toFloat(), f.getDouble(1).toFloat(), f.getDouble(2).toFloat(), f.getDouble(3).toFloat()) }
+            }
+        }
+    }
+}
+
+/** Separate layouts for the cover and inner screens, like One UI. */
+class Layout(private val c: Context) {
+    /** The smallest a widget can be, in cells. */
+    companion object { const val LEAST = 0.25f }
+
+    private val name = "layout_${Prefs.slot(c)}"
+    val items = mutableListOf<Item>()
+    val cols = Prefs.cols(c); val rows = Prefs.rows(c); val dock = Prefs.dock(c)
+    val pages get() = (items.maxOfOrNull { it.page } ?: 0).coerceAtLeast(0) + 1
+
+    /** The page the Home button goes to. Each screen has its own. */
+    var home: Int
+        get() = Prefs.of(c).getInt(homeKey, 0).coerceIn(0, pages - 1)
+        set(v) = Prefs.of(c).edit().putInt(homeKey, v).apply()
+    private val homeKey = "home_${Prefs.slot(c)}"
+
+    fun swapPages(a: Int, b: Int) {
+        val h = home
+        items.forEach { if (it.page == a) it.page = b else if (it.page == b) it.page = a }
+        if (h == a) home = b else if (h == b) home = a
+    }
+
+    init {
+        Prefs.of(c).getString(name, null)?.let { s ->
+            val a = JSONArray(s)
+            for (i in 0 until a.length()) items += Item.from(a.getJSONObject(i))
+            reflow()
+        }
+    }
+
+    val dockItems get() = bar(Item.DOCK)
+    /** One page of the dock and taskbar: [Item.DOCK] or [Item.DOCK2]. */
+    fun bar(page: Int) = items.filter { it.page == page }.sortedBy { it.x }
+
+    /** Puts [i] in the dock before position [at]. False when the dock is full. */
+    fun dockInsert(i: Item, at: Int, page: Int = Item.DOCK): Boolean {
+        val old = bar(page)
+        if (old.any { it.type == Item.WIDGET }) return false
+        val before = old.indexOf(i)
+        if (before < 0 && old.size >= dock) return false
+        val list = old.toMutableList().apply { remove(i) }
+        val to = if (before in 0 until at) at - 1 else at
+        items.remove(i); items += i
+        // Only one cell each here, whatever size a folder was.
+        i.page = page; i.y = 0; i.w = 1; i.h = 1; i.frame = null
+        list.add(to.coerceIn(0, list.size), i)
+        list.forEachIndexed { n, it -> it.x = n }
+        return true
+    }
+
+    val stored get() = Prefs.of(c).getString(name, null)
+    val isNew get() = !Prefs.of(c).contains(name)
+    fun save() = Prefs.of(c).edit().putString(name, JSONArray(items.map { it.json() }).toString()).apply()
+
+    fun at(page: Int, x: Int, y: Int, except: Item? = null) =
+        items.firstOrNull { it !== except && it.page == page && x in it.x until it.x + it.w && y in it.y until it.y + it.h }
+
+    fun fits(page: Int, x: Int, y: Int, w: Int, h: Int, except: Item? = null): Boolean {
+        val mc = if (page < 0) dock else cols
+        val mr = if (page < 0) 1 else rows
+        if (x < 0 || y < 0 || x + w > mc || y + h > mr) return false
+        return items.none {
+            it !== except && it.page == page && x < it.x + it.w && it.x < x + w && y < it.y + it.h && it.y < y + h
+        }
+    }
+
+    /** Closest free cell to (x, y) on [page], or null when the page is full. */
+    fun nearest(page: Int, x: Int, y: Int, w: Int, h: Int, except: Item? = null): Pair<Int, Int>? {
+        val mc = if (page < 0) dock else cols
+        val mr = if (page < 0) 1 else rows
+        return (0 until mr).flatMap { r -> (0 until mc).map { it to r } }
+            .filter { fits(page, it.first, it.second, w, h, except) }
+            .minByOrNull { (it.first - x) * (it.first - x) + (it.second - y) * (it.second - y) }
+    }
+
+    /** Puts [i] exactly at [to], over other things if need be. */
+    fun setRect(i: Item, to: RectF) {
+        val fw = to.width().coerceIn(LEAST, cols.toFloat()); val fh = to.height().coerceIn(LEAST, rows.toFloat())
+        val l = to.left.coerceIn(0f, cols - fw); val t = to.top.coerceIn(0f, rows - fh)
+        i.x = floor(l + 0.02f).toInt().coerceIn(0, cols - 1); i.y = floor(t + 0.02f).toInt().coerceIn(0, rows - 1)
+        i.w = (ceil(l + fw - 0.02f).toInt() - i.x).coerceIn(1, cols - i.x); i.h = (ceil(t + fh - 0.02f).toInt() - i.y).coerceIn(1, rows - i.y)
+        val whole = listOf(l - i.x, t - i.y, fw - i.w, fh - i.h).all { abs(it) < 0.02f }
+        i.frame = if (whole && fits(i.page, i.x, i.y, i.w, i.h, i)) null else RectF(l, t, l + fw, t + fh)
+    }
+
+    /**
+     * Moves whatever [i] now covers to the nearest free cells of the page. Gives what moved and from where,
+     * or null, with nothing moved, when the page hasn't the room. Things laid over others on purpose stay.
+     */
+    fun makeRoom(i: Item): List<Pair<Item, RectF>>? {
+        val hit = items.filter { it !== i && it.page == i.page && it.type != Item.BLANK && it.frame == null &&
+            it.x < i.x + i.w && i.x < it.x + it.w && it.y < i.y + i.h && i.y < it.y + it.h }
+        val old = hit.map { it to it.rect() }
+        items.removeAll(hit)
+        for (o in hit.sortedByDescending { it.w * it.h }) {
+            val to = nearest(i.page, o.x, o.y, o.w, o.h)
+            if (to == null) {
+                items.removeAll(hit); items += hit
+                old.forEach { (it, r) -> it.x = r.left.toInt(); it.y = r.top.toInt() }
+                return null
+            }
+            o.x = to.first; o.y = to.second; items += o
+        }
+        setRect(i, i.rect())
+        return old
+    }
+
+    /** Everything on a page, back to front. */
+    fun stacked(page: Int) = items.filter { it.page == page && it.type != Item.BLANK }.sortedBy { it.z }
+
+    /** [i] and whatever it touches, back to front. */
+    fun pile(i: Item): List<Item> {
+        val r = i.rect().apply { inset(0.02f, 0.02f) }
+        return stacked(i.page).filter { it === i || RectF.intersects(r, it.rect()) }
+    }
+
+    /** Moves [i] past the next thing it overlaps. */
+    fun raise(i: Item, up: Boolean) {
+        val pile = pile(i)
+        val past = pile.getOrNull(pile.indexOf(i) + if (up) 1 else -1) ?: return
+        val all = stacked(i.page).toMutableList().apply { remove(i) }
+        all.add(all.indexOf(past) + if (up) 1 else 0, i)
+        all.forEachIndexed { n, it -> it.z = n }
+    }
+
+    /** An empty page after the last one. */
+    fun addPage() {
+        val n = pages
+        // Empty pages close up unless marked, and the first may be empty too.
+        for (p in 0..n) if (p == n || items.none { it.page == p }) items += Item(Item.BLANK, p, w = 0, h = 0)
+    }
+
+    fun placeAnywhere(item: Item, fromPage: Int = 0) {
+        var p = fromPage.coerceAtLeast(0)
+        while (true) {
+            val spot = nearest(p, 0, 0, item.w, item.h, item)
+            if (spot != null) { item.page = p; item.x = spot.first; item.y = spot.second; break }
+            p++
+        }
+        if (item !in items) items += item
+    }
+
+    /** Re-homes anything that no longer fits after a grid-size change. */
+    private fun reflow() {
+        val old = items.toList(); items.clear()
+        val homeless = mutableListOf<Item>()
+        for (i in old.filter { it.frame == null }) {
+            if (i.page == Item.DOCK2 || i.type == Item.BLANK) { items += i; continue }
+            i.w = i.w.coerceIn(1, cols); i.h = i.h.coerceIn(1, rows)
+            if (fits(i.page, i.x, i.y, i.w, i.h)) items += i else homeless += i
+        }
+        // Overlapping widgets stay where they were put, as long as that is still on the grid.
+        old.forEach { i -> i.frame?.let { items += i; setRect(i, it) } }
+        homeless.forEach { placeAnywhere(it) }
+    }
+
+    /** Drops uninstalled apps, dissolves tiny folders and closes empty pages. */
+    fun tidy() {
+        val ready = Apps.loaded && Apps.all.isNotEmpty()
+        for (i in items.toList()) {
+            if (i.type == Item.APP && ready && Apps[i.key] == null) items -= i
+            if (i.type == Item.FOLDER) {
+                if (ready) i.apps.removeAll { Apps[it] == null }
+                if (i.apps.size < 2) {
+                    items -= i
+                    i.apps.firstOrNull()?.let { items += Item(Item.APP, i.page, i.x, i.y, key = it) }
+                }
+            }
+        }
+        for (p in listOf(Item.DOCK, Item.DOCK2)) bar(p).forEachIndexed { n, it -> it.x = n }
+        // Mirrored pages are seen in pairs, so closing a gap would move apps to the other half.
+        if (Prefs.mirror(c)) return
+        val used = items.map { it.page }.filter { it >= 0 }.distinct().sorted()
+        val h = Prefs.of(c).getInt(homeKey, 0); val to = used.count { it < h }
+        if (to != h) home = to
+        items.forEach { if (it.page >= 0) it.page = used.indexOf(it.page) }
+    }
+
+    fun seed() {
+        val pm = c.packageManager
+        val wanted = listOf(
+            Intent(Intent.ACTION_DIAL),
+            Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:")),
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")),
+            Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA),
+        ).mapNotNull { pm.resolveActivity(it, 0)?.activityInfo?.packageName }
+            .distinct().mapNotNull { Apps.byPackage(it) }
+        wanted.take(dock).forEachIndexed { i, a -> items += Item(Item.APP, Item.DOCK, i, 0, key = a.key) }
+        save()
+    }
+}

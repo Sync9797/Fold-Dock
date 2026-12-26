@@ -1,0 +1,240 @@
+package app.folddock
+
+import android.annotation.SuppressLint
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.LauncherActivityInfo
+import android.graphics.Bitmap
+import android.graphics.BlendMode
+import android.graphics.Canvas
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.drawable.AdaptiveIconDrawable
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
+import android.os.Process
+import android.util.Log
+import org.xmlpull.v1.XmlPullParser
+import org.xmlpull.v1.XmlPullParserFactory
+import java.time.LocalDate
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sign
+import kotlin.math.sin
+
+/** Icon outlines, all built in a unit square. */
+object Shapes {
+    val names = linkedMapOf(
+        "squircle" to "One UI squircle", "circle" to "Circle", "rounded" to "Rounded square", "square" to "Square",
+        "wide" to "Wide squircle", "teardrop" to "Teardrop", "leaf" to "Leaf", "cylinder" to "Cylinder", "barrel" to "Barrel",
+        "pebble" to "Pebble", "pentagon" to "Pentagon", "hexagon" to "Hexagon", "octagon" to "Octagon", "flower" to "Flower",
+        "system" to "System default",
+    )
+
+    /** A regular polygon with softened corners. */
+    private fun sides(p: Path, n: Int, turn: Double) {
+        val pts = (0 until n).map { val a = Math.toRadians(turn + 360.0 * it / n); (.5 + .5 * cos(a)).toFloat() to (.5 + .5 * sin(a)).toFloat() }
+        fun mix(a: Pair<Float, Float>, b: Pair<Float, Float>, t: Float) = a.first + (b.first - a.first) * t to a.second + (b.second - a.second) * t
+        for (i in 0 until n) {
+            val now = pts[i]; val a = mix(now, pts[(i + n - 1) % n], .2f); val b = mix(now, pts[(i + 1) % n], .2f)
+            if (i == 0) p.moveTo(a.first, a.second) else p.lineTo(a.first, a.second)
+            p.quadTo(now.first, now.second, b.first, b.second)
+        }
+        p.close()
+    }
+
+    fun path(shape: String, size: Float): Path {
+        val p = Path()
+        fun round(vararg r: Float) = p.addRoundRect(RectF(0f, 0f, 1f, 1f), FloatArray(8) { r[it / 2 % r.size] }, Path.Direction.CW)
+        when (shape) {
+            "circle" -> p.addCircle(.5f, .5f, .5f, Path.Direction.CW)
+            "rounded" -> round(.22f)
+            "square" -> round(.06f)
+            "teardrop" -> round(.5f, .5f, .12f, .5f)
+            "leaf" -> round(.5f, .1f, .5f, .1f)
+            "pebble" -> p.addRoundRect(RectF(0f, .04f, 1f, .96f), floatArrayOf(.55f, .5f, .45f, .4f, .4f, .5f, .6f, .42f), Path.Direction.CW)
+            "barrel" -> { p.moveTo(.08f, .08f); p.quadTo(.5f, -.05f, .92f, .08f); p.quadTo(1.05f, .5f, .92f, .92f)
+                p.quadTo(.5f, 1.05f, .08f, .92f); p.quadTo(-.05f, .5f, .08f, .08f); p.close() }
+            "pentagon" -> sides(p, 5, -90.0)
+            "hexagon" -> sides(p, 6, -90.0)
+            "octagon" -> sides(p, 8, 22.5)
+            "flower" -> for (i in 0 until 360 step 2) {
+                val a = Math.toRadians(i.toDouble()); val r = .455 + .04 * cos(a * 8)
+                val x = (.5 + r * cos(a)).toFloat(); val y = (.5 + r * sin(a)).toFloat()
+                if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
+                if (i == 358) p.close()
+            }
+            "cylinder" -> p.addRoundRect(RectF(0f, 0f, 1f, 1f), .5f, .2f, Path.Direction.CW)
+            "system" -> {
+                p.set(AdaptiveIconDrawable(null, null).apply { setBounds(0, 0, 100, 100) }.iconMask)
+                p.transform(Matrix().apply { setScale(.01f, .01f) })
+            }
+            else -> for (i in 0 until 360 step 3) {
+                val a = Math.toRadians(i.toDouble())
+                fun f(v: Double) = (.5 + .5 * sign(v) * abs(v).pow(2 / 4.5)).toFloat()
+                val y = if (shape == "wide") .5f + (f(sin(a)) - .5f) * .84f else f(sin(a))
+                if (i == 0) p.moveTo(f(cos(a)), y) else p.lineTo(f(cos(a)), y)
+                if (i == 357) p.close()
+            }
+        }
+        // Leave a hairline so antialiased edges are not clipped.
+        p.transform(Matrix().apply { setScale(size * .97f, size * .97f); postTranslate(size * .015f, size * .015f) })
+        return p
+    }
+}
+
+/** An installed icon pack in the ADW/Nova format, which nearly every pack ships. */
+@SuppressLint("DiscouragedApi")
+class IconPack private constructor(c: Context, private val pkg: String) {
+    private val res = c.packageManager.getResourcesForApplication(pkg)
+    private val icons = HashMap<String, String>()
+    private val calendars = HashMap<String, String>()
+    val backs = mutableListOf<String>()
+    var upon: String? = null; private set
+    var mask: String? = null; private set
+    var scale = 1f; private set
+
+    init {
+        val id = res.getIdentifier("appfilter", "xml", pkg)
+        if (id != 0) res.getXml(id).use { parse(it) }
+        else res.assets.open("appfilter.xml").use { s ->
+            parse(XmlPullParserFactory.newInstance().newPullParser().apply { setInput(s, null) })
+        }
+    }
+
+    private fun parse(x: XmlPullParser) {
+        fun a(n: String): String? = x.getAttributeValue(null, n)
+        while (x.next() != XmlPullParser.END_DOCUMENT) {
+            if (x.eventType != XmlPullParser.START_TAG) continue
+            when (x.name) {
+                "item" -> component(a("component"))?.let { k -> a("drawable")?.let { icons.putIfAbsent(k, it) } }
+                "calendar" -> component(a("component"))?.let { k -> a("prefix")?.let { calendars[k] = it } }
+                "iconback" -> for (i in 0 until x.attributeCount) backs += x.getAttributeValue(i)
+                "iconupon" -> upon = if (x.attributeCount > 0) x.getAttributeValue(0) else null
+                "iconmask" -> mask = if (x.attributeCount > 0) x.getAttributeValue(0) else null
+                "scale" -> scale = a("factor")?.toFloatOrNull()?.coerceIn(.2f, 1.5f) ?: 1f
+            }
+        }
+    }
+
+    private fun component(s: String?) = s?.substringAfter('{', "")?.substringBefore('}')?.takeIf { it.isNotEmpty() }
+        ?.let { ComponentName.unflattenFromString(it)?.flattenToString() }
+
+    fun drawable(name: String?): Drawable? {
+        if (name.isNullOrEmpty()) return null
+        var id = res.getIdentifier(name, "drawable", pkg)
+        if (id == 0) id = res.getIdentifier(name, "mipmap", pkg)
+        return if (id == 0) null else runCatching { res.getDrawable(id, null) }.getOrNull()
+    }
+
+    /** Every icon in the pack, by drawable name. */
+    val names get() = icons.values.distinct().sorted()
+
+    fun icon(c: ComponentName): Drawable? {
+        val k = c.flattenToString()
+        return calendars[k]?.let { drawable(it + LocalDate.now().dayOfMonth) } ?: drawable(icons[k])
+    }
+
+    companion object {
+        private val actions = listOf("org.adw.launcher.THEMES", "com.novalauncher.THEME", "com.gau.go.launcherex.theme")
+
+        /** Package name to label. */
+        fun installed(c: Context): Map<String, String> = actions.flatMap { c.packageManager.queryIntentActivities(Intent(it), 0) }
+            .associate { it.activityInfo.packageName to it.activityInfo.applicationInfo.loadLabel(c.packageManager).toString() }
+
+        fun load(c: Context, pkg: String): IconPack? = if (pkg.isEmpty()) null else
+            runCatching { IconPack(c, pkg) }.onFailure { Log.w("FoldDock", "icon pack $pkg", it) }.getOrNull()
+    }
+}
+
+/** Draws app icons in the chosen shape, icon pack and theme. */
+class IconFactory(private val c: Context) {
+    private val size = c.dp(72)
+    private val full = RectF(0f, 0f, size.toFloat(), size.toFloat())
+    private val pal = Palette(c)
+    private val themed = Prefs.themed(c)
+    private val density = c.resources.displayMetrics.densityDpi
+    private val mask = Shapes.path(Prefs.shape(c), size.toFloat())
+    private val pack = IconPack.load(c, Prefs.pack(c))
+    private val reshape = Prefs.reshape(c)
+    private val reshapePack = Prefs.reshapePack(c)
+
+    private val packs = HashMap<String, IconPack?>()
+
+    /** An icon picked for one app; see [Own]. Null when its pack or picture has gone. */
+    fun own(s: String): Bitmap? = runCatching {
+        if (s.startsWith("file:")) Drawable.createFromPath(Own.file(c, s.drop(5)).path)?.let { d -> shaped { d.into(it) } }
+        else s.removePrefix("pack:").split('/', limit = 2).let { (p, n) -> packs.getOrPut(p) { IconPack.load(c, p) }?.drawable(n) }?.let { d ->
+            if (d is AdaptiveIconDrawable) shaped { adaptive(it, d) } else plain(d) }
+    }.getOrNull()
+
+    /** What the app would look like without a picked icon. */
+    fun original(a: AppInfo): Bitmap = c.getSystemService(android.content.pm.LauncherApps::class.java).getActivityList(a.pkg, a.user)
+        .firstOrNull { it.componentName == a.component }?.let { render(it) } ?: a.icon
+
+    fun render(a: LauncherActivityInfo, chosen: String? = null): Bitmap {
+        chosen?.let { own(it) }?.let { return it }
+        val own = pack?.icon(a.componentName)
+        val bmp = when {
+            own is AdaptiveIconDrawable -> shaped { adaptive(it, own) }
+            own != null && reshapePack -> shaped { onPlate(it, own) }
+            own != null -> plain(own)
+            pack != null && pack.backs.isNotEmpty() -> dressed(pack, a)
+            else -> normal(a.getIcon(density))
+        }
+        if (a.user == Process.myUserHandle()) return bmp
+        return plain(c.packageManager.getUserBadgedIcon(BitmapDrawable(c.resources, bmp), a.user))
+    }
+
+    private fun normal(d: Drawable) = when {
+        d is AdaptiveIconDrawable -> shaped { adaptive(it, d) }
+        reshape -> shaped { onPlate(it, d) }
+        else -> plain(d)
+    }
+
+    private fun Drawable.into(cv: Canvas, scale: Float = 1f) {
+        val i = (size * (1 - scale) / 2).toInt()
+        setBounds(i, i, size - i, size - i); draw(cv)
+    }
+
+    private fun canvas(draw: (Canvas) -> Unit): Bitmap =
+        Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888).also { draw(Canvas(it)) }
+
+    private fun plain(d: Drawable) = canvas { d.into(it) }
+
+    /** Path clipping is not antialiased, so cut the shape with a blend mode instead. */
+    private fun shaped(content: (Canvas) -> Unit) = canvas { cv ->
+        val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        cv.drawPath(mask, p)
+        p.blendMode = BlendMode.SRC_IN
+        cv.saveLayer(full, p); content(cv); cv.restore()
+    }
+
+    private fun adaptive(cv: Canvas, d: AdaptiveIconDrawable) {
+        val s = 1 + 2 * AdaptiveIconDrawable.getExtraInsetFraction()
+        val mono = if (themed) d.monochrome else null
+        if (mono != null) {
+            cv.drawColor(pal.iconBg)
+            mono.mutate().apply { setTint(pal.iconFg) }.into(cv, s)
+        } else { d.background?.into(cv, s); d.foreground?.into(cv, s) }
+    }
+
+    private fun onPlate(cv: Canvas, d: Drawable) { cv.drawColor(if (themed) pal.iconBg else -1); d.into(cv, .7f) }
+
+    /** Packs supply a backing plate, cut-out and overlay for apps they have no icon for. */
+    private fun dressed(p: IconPack, a: LauncherActivityInfo) = canvas { cv ->
+        val back = p.drawable(p.backs[abs(a.componentName.hashCode()) % p.backs.size])
+        cv.saveLayer(full, null)
+        BitmapDrawable(c.resources, normal(a.getIcon(density))).into(cv, p.scale)
+        p.drawable(p.mask)?.let { m ->
+            cv.saveLayer(full, Paint().apply { blendMode = BlendMode.DST_OUT }); m.into(cv); cv.restore()
+        }
+        if (back != null) { cv.saveLayer(full, Paint().apply { blendMode = BlendMode.DST_OVER }); back.into(cv); cv.restore() }
+        cv.restore()
+        p.drawable(p.upon)?.into(cv)
+    }
+}

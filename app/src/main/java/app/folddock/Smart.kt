@@ -1,0 +1,107 @@
+package app.folddock
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+
+/** Arithmetic for the search box: + - * / ^ % and brackets. Null when the text is not a sum. */
+object Calc {
+    fun eval(text: String): String? {
+        val s = text.replace('×', '*').replace('÷', '/').replace('−', '-').filterNot { it.isWhitespace() || it == ',' }
+        if (s.length > 200 || s.none { it.isDigit() } || s.drop(1).none { it in "+-*/^%" }) return null
+        val v = runCatching { Parser(s).run() }.getOrNull() ?: return null
+        if (v.isNaN() || v.isInfinite()) return null
+        return java.math.BigDecimal(v).round(java.math.MathContext(12)).stripTrailingZeros().toPlainString()
+    }
+
+    private class Parser(val s: String) {
+        var i = 0
+        fun run() = sum().also { require(i == s.length) }
+        private fun eat(c: Char) = (i < s.length && s[i] == c).also { if (it) i++ }
+        private fun sum(): Double { var v = product(); while (true) v = if (eat('+')) v + product() else if (eat('-')) v - product() else return v }
+        private fun product(): Double { var v = unary(); while (true) v = if (eat('*')) v * unary() else if (eat('/')) v / unary() else return v }
+        private fun unary(): Double = if (eat('-')) -unary() else power()
+        private fun power(): Double { val b = atom(); return if (eat('^')) Math.pow(b, unary()) else b }
+        private fun atom(): Double {
+            val v = if (eat('(')) sum().also { require(eat(')')) } else {
+                val from = i
+                while (i < s.length && (s[i].isDigit() || s[i] == '.')) i++
+                s.substring(from, i).toDouble()
+            }
+            return if (eat('%')) v / 100 else v
+        }
+    }
+}
+
+/** Things outside FoldDock that the search bar and gestures can open. */
+object Actions {
+    private const val GOOGLE = "com.google.android.googlequicksearchbox"
+    private const val FINDER = "com.samsung.android.app.galaxyfinder"
+
+    val names = linkedMapOf(
+        "none" to "Nothing", "notifications" to "Notifications", "quick_settings" to "Quick settings", "lock" to "Lock screen",
+        "search" to "FoldDock search", "drawer" to "All apps", "finder" to "Samsung Finder", "google" to "Google search", "discover" to "Google Discover",
+        "voice" to "Google voice", "lens" to "Google Lens", "recents" to "Recent apps", "screenshot" to "Screenshot",
+    )
+
+    private fun go(c: Context, vararg tries: Intent) = tries.any { i ->
+        runCatching { c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+    }
+
+    fun google(c: Context) = go(c, Intent("android.search.action.GLOBAL_SEARCH").setPackage(GOOGLE),
+        Intent(Intent.ACTION_WEB_SEARCH), Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")))
+    /** Google's own full-screen Discover page. Embedding it is reserved for system launchers. */
+    fun discover(c: Context, o: android.os.Bundle?) = listOf(Intent("com.android.launcher3.WINDOW_OVERLAY").setPackage(GOOGLE),
+        c.packageManager.getLaunchIntentForPackage(GOOGLE)).filterNotNull().any { i ->
+        runCatching { c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), o) }.isSuccess
+    }
+    fun voice(c: Context) = go(c, Intent("android.speech.action.WEB_SEARCH").setPackage(GOOGLE), Intent(Intent.ACTION_VOICE_COMMAND))
+    fun lens(c: Context) = go(c, Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")).setPackage(GOOGLE),
+        Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")))
+
+    /** Since One UI 6, Finder is a search screen inside Samsung's own launcher. Before that it was an app. */
+    private const val ONE_UI = "com.sec.android.app.launcher"
+
+    private class Screen(val name: ComponentName, val open: Boolean, val permission: String?)
+    private fun screens(c: Context, pkg: String) = runCatching {
+        c.packageManager.getPackageInfo(pkg, PackageManager.GET_ACTIVITIES or PackageManager.MATCH_DISABLED_COMPONENTS).activities.orEmpty()
+            .filter { pkg == FINDER || listOf("search", "finder").any { w -> it.name.contains(w, true) } }
+            .map { Screen(ComponentName(pkg, it.name), it.exported, it.permission) }
+    }.getOrDefault(emptyList())
+
+    /** Every Finder screen that Android would let another app open, likeliest first. */
+    fun finderScreens(c: Context): List<String> = (screens(c, ONE_UI) + screens(c, FINDER))
+        .filter { it.open && (it.permission == null || c.checkSelfPermission(it.permission) == PackageManager.PERMISSION_GRANTED) }
+        .sortedByDescending { a ->
+            val n = a.name.shortClassName.substringAfterLast('.')
+            (if (a.name.packageName == ONE_UI && n == "SearchActivity") 20 else 0) +
+                listOf("Finder", "Search", "Main").count { it in n } * 2 -
+                listOf("Setting", "Permission", "About", "Result", "Dialog", "Policy").count { it in n } * 5
+        }.map { it.name.flattenToString() }
+
+    fun finderScreen(c: Context, name: String) = ComponentName.unflattenFromString(name)?.let { n ->
+        // Search screens answer to different actions, but naming the screen is what matters.
+        go(c, Intent(Intent.ACTION_MAIN).setComponent(n), Intent(Intent.ACTION_SEARCH).setComponent(n)) } ?: false
+
+    /** Names of Finder's screens and whether they may be opened, for working out why it doesn't. Nothing personal. */
+    fun finderDetails(c: Context) = "One UI search screens on ${android.os.Build.MODEL}, Android ${android.os.Build.VERSION.RELEASE}\n" +
+        (screens(c, ONE_UI) + screens(c, FINDER)).joinToString("\n") { "${it.name.flattenToShortString()} ${if (it.open) "open" else "closed"} ${it.permission.orEmpty()}" }
+
+    /**
+     * Samsung doesn't document how to open Finder. Uses the screen picked in settings, else tries what the
+     * phone lets other apps start. False when nothing opens.
+     */
+    fun finder(c: Context): Boolean {
+        val picked = Prefs.of(c).getString("finder_via", "")!!
+        if (picked.isNotEmpty() && finderScreen(c, picked)) return true
+        val all = finderScreens(c).filterNot { "Setting" in it }
+        return all.filter { it.startsWith(ONE_UI) }.any { finderScreen(c, it) } ||
+            go(c, *listOfNotNull(c.packageManager.getLaunchIntentForPackage(FINDER)).toTypedArray(),
+                Intent("android.search.action.GLOBAL_SEARCH").setPackage(FINDER), Intent(Intent.ACTION_SEARCH).setPackage(FINDER)) ||
+            all.any { finderScreen(c, it) }
+    }
+
+    fun hasFinder(c: Context) = finderScreens(c).isNotEmpty() || runCatching { c.packageManager.getPackageInfo(FINDER, 0) }.isSuccess
+}

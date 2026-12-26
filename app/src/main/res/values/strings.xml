@@ -1,0 +1,3 @@
+<resources>
+    <string name="taskbar_description">Shows the FoldDock taskbar over other apps when you swipe up a short way from the bottom edge. It sees which app is open, to list recent apps, and nothing inside it. No data leaves your phone.</string>
+</resources>

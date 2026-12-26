@@ -1,0 +1,5 @@
+- Widgets are told their real size before their settings open
+- The widget list shows apps; tap one to see its widgets, or search
+- Folders can be resized, and their apps open straight from the tile
+- Choose the default page when you pinch to zoom out
+- Updates arrive in FoldDock settings

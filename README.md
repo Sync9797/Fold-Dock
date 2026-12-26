@@ -1,0 +1,69 @@
+# FoldDock
+
+Android launcher with its own taskbar, for foldables whose maker ties the taskbar to the stock launcher.
+
+## Install and update
+
+Get `FoldDock.apk` from the [latest release](https://github.com/Sync9797/Fold-Dock/releases/latest). After that, either works:
+
+- **In the app:** FoldDock settings, Updates.
+- **Obtainium:** add `https://github.com/Sync9797/Fold-Dock` as an app. Every version is a normal release with one APK, tagged with its version.
+
+## Build and install
+
+    export JAVA_HOME=/usr/lib/jvm/java-21-openjdk   # Gradle 9.6 + AGP 9.5 are tested here with JDK 21
+    ./gradlew assembleDebug
+    adb install -r app/build/outputs/apk/debug/app-debug.apk
+
+Open "FoldDock settings" and work through Setup.
+
+## How the taskbar opens
+
+`TaskbarService` is an accessibility service (the only way for a normal app to draw reliably over
+others). It puts an invisible strip on the bottom edge:
+
+- **Just above the gesture bar**: belongs to FoldDock. Short swipe = taskbar, long swipe = home. Taps are replayed to the app below.
+- **The very bottom edge**: belongs to Android. FoldDock sees the start of the swipe, then loses it, and
+  shows the taskbar only if the same app gets focus back.
+
+It cannot read screen content (`canRetrieveWindowContent=false`). The internet is only used to look for updates on GitHub.
+
+It works with any default launcher: Settings → Just the taskbar. FoldDock doesn't have to be the home app.
+
+Dragging an app out of the taskbar or its app list opens it in split view (drop on a side) or a
+pop-up window (drop in the middle).
+
+## Files
+
+| File | What |
+| --- | --- |
+| `TaskbarService.kt` | Edge strip, taskbar, all-apps panel, dragging apps out |
+| `DropZones.kt` | The drop areas shown while dragging |
+| `SplitActivity.kt` | Gets two apps into split screen |
+| `HomeActivity.kt` | Home pages, dock, search bar, folders, widgets, drag and drop |
+| `WidgetFrame.kt` | Handles for widgets and folders, fine positioning, layers |
+| `HomeEdit.kt` | Pinching in or holding an empty spot: page cards, the default page, adding pages, shortcuts |
+| `Widgets.kt` | The widget host shared by home screen and taskbar |
+| `PinActivity.kt` | Adding widgets from inside other apps |
+| `AppEdit.kt` | Renaming an app or changing its icon |
+| `Sheet.kt` | The panel settings sit in |
+| `DrawerView.kt` | App list: scrolling or pages, tabs, search |
+| `Sections.kt` | Drawer sections and the on-device sorter that fills them |
+| `WidgetStack.kt` | Several widgets in one spot, swiped sideways |
+| `AppMenu.kt` | The menu for holding an app: shortcuts and actions |
+| `SettingsActivity.kt` | Settings categories, search, icon preview, page manager |
+| `Backup.kt` | Saves and restores settings and layouts as one JSON file |
+| `Updater.kt` | Finds new versions on GitHub and installs them. The only use of the internet |
+| `Smart.kt` | Calculator, Discover, Google and Samsung Finder launching |
+| `Icons.kt` | Icon shapes, icon packs, themed icons |
+| `Core.kt` | App list, saved layouts, mirroring, preferences |
+
+## Known limits
+
+- Android chooses the split direction (side by side or stacked); there is no public way to set it.
+- Pop-up windows need the phone to support freeform windows. Samsung does; stock Android has it off.
+- Google only lets system launchers place Discover inside a home page, so it opens as its own screen.
+- Samsung doesn't document how to open Finder. Since One UI 6 it is a search screen inside One UI Home, so that is tried first. If it fails, pick a screen under Search and Google, or use Copy Finder details there.
+- The drawer blur uses Android's window blur, which some phones turn off, for example in power saving.
+
+Debug with `adb logcat -s FoldDock`.
