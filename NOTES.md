@@ -1,4 +1,1 @@
-- Things on the home screen move out of the way while you drag an app, folder or widget over them. They go away from the side you come in on: over the right side they move left, over the top they move down. Move on without letting go and they slide back
-- Holding an app over the middle of another still makes a folder. If that is fiddly, shake the app over the other one, or over a folder. It locks on with a buzz, and letting go puts them together and opens the folder
-- App pairs can go in folders on the home screen and dock. Drop a pair on a folder, or on an app to make one. Drag it out again, or hold it in the folder to change or remove it
-- Fixed: after restoring a backup, the home screen could keep showing the old layout and then save it over the restored one
+- An app in a folder in the app list now shows only in that folder, and no longer by itself in other sections. Search still finds it. Moving an app to another section takes it out of its folder

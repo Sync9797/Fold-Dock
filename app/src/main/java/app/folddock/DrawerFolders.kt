@@ -5,7 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * A folder in the drawer. Its apps are left out of the list below it. It shows in one [section], the one it was made in.
+ * A folder in the drawer. Its apps show only in it, and not in any section by themselves. It shows in one [section], the one it was made in.
  * Null, when it was made among all apps, means the section most of its apps are in.
  */
 class DrawerFolder(var name: String, val apps: MutableList<String>, var section: String? = null)

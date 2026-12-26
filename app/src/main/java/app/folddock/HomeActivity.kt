@@ -686,6 +686,8 @@ class HomeActivity : Activity() {
         android.app.AlertDialog.Builder(this).setTitle("Move ${a.label} to")
             .setSingleChoiceItems(all.map { it.name }.toTypedArray(), all.indexOfFirst { it.id == Sections.of(this, a, all.map { s -> s.id }.toSet()) }) { d, i ->
                 Sections.move(this, a.key, all[i].id)
+                // It may just have left the folder that is open.
+                if (!DrawerFolders.holds(this, a.key)) drawer.closeFolder()
                 // Sort again, so apps like this one can follow it.
                 prefsSeen = prefsNow(); Apps.reload(this); d.dismiss()
             }.show()

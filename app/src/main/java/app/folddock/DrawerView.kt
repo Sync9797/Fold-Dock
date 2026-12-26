@@ -598,14 +598,14 @@ class DrawerView(
         name.text = asked ?: filling?.let { if (it.apps.isEmpty()) "New folder" else it.name } ?: sections.firstOrNull { it.id == tab }?.name ?: "All apps"
         name.visibility = if (searching) GONE else VISIBLE
         if (thumb) search.visibility = if (searching) VISIBLE else GONE
-        drawTabs(q.isEmpty() && !searching && Prefs.of(context).getBoolean("categories", true))
         folders = DrawerFolders.list(context)
-        // Each folder is in one section. Its apps still show by themselves in any other section they belong to.
+        drawTabs(q.isEmpty() && !searching && Prefs.of(context).getBoolean("categories", true))
+        // Each folder is in one section, and its apps are only in the folder.
         val here = folders.filter { f -> inside(f).isNotEmpty() && (tab == null || home(f) == tab) }
         drawShelf(if (q.isNotEmpty() || searching || filling != null) emptyList() else here)
         if (paged && (if (thumb) room else list).height > 0) pageRows = rowsThatFit()
         if (q.isEmpty()) {
-            val away = if (searching || filling != null) emptySet() else here.flatMap { it.apps }.toSet()
+            val away = if (searching || filling != null) emptySet() else folders.flatMap { it.apps }.toSet()
             shown = Apps.sorted(context).filter { it.key !in away && (tab == null || section(it) == tab) }
             val top = if (tab == null && !paged && Prefs.sort(context) != "used") Apps.mostUsed(context, cols) else emptyList()
             entries = if (top.isEmpty()) emptyList() else if (Prefs.sort(context) == "category") top else top + ""
@@ -660,11 +660,14 @@ class DrawerView(
         tabs.removeAllViews()
         if (thumb) (tabs.parent as View?)?.visibility = if (show) VISIBLE else GONE
         if (!show) { tabDots.visibility = GONE; return }
-        val used = Apps.visible(context).map { section(it) }.toSet() + DrawerFolders.list(context).mapNotNull { home(it) }
+        // Choosing apps for a folder shows them all, so every section counts then.
+        val homes = if (filling != null) emptyMap() else folders.flatMap { f -> val h = home(f); f.apps.map { it to h } }.toMap()
+        fun place(a: AppInfo) = if (a.key in homes) homes[a.key] else section(a)
+        val used = Apps.visible(context).mapNotNull { place(it) }.toSet()
         if (tab !in used) tab = null
         tabIds = listOf(null) + sections.map { it.id }.filter { it in used }
         if (thumb) {
-            val dotted = Apps.visible(context).filter { it.pkg in Apps.dotted }.map { section(it) }.toSet()
+            val dotted = Apps.visible(context).filter { it.pkg in Apps.dotted }.mapNotNull { place(it) }.toSet()
             // Whole pages: five on a narrow screen. A wide one shows as many as fit, shared evenly between the pages.
             val wide = (if (width > 0) width else resources.displayMetrics.widthPixels) - dp(28)
             val most = if (wide > dp(480)) wide / dp(54) else 5

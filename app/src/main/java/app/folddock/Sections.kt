@@ -104,7 +104,12 @@ object Sections {
         return listOfNotNull(mine, a.category, "tools").firstOrNull { it in on } ?: on.firstOrNull() ?: "tools"
     }
 
-    fun move(c: Context, key: String, id: String) = Prefs.of(c).edit().putString("cat_$key", id).apply()
+    /** Also takes the app out of a folder that is in another section, or it wouldn't show in this one. */
+    fun move(c: Context, key: String, id: String) {
+        Prefs.of(c).edit().putString("cat_$key", id).apply()
+        val all = DrawerFolders.list(c)
+        all.firstOrNull { key in it.apps && it.section != id }?.let { it.apps -= key; DrawerFolders.save(c, all) }
+    }
 
     /** Scores every section for an app and takes the best. Runs on the phone, with nothing sent anywhere. */
     class Sorter(private val c: Context) {
