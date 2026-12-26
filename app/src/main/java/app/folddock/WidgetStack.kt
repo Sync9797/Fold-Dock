@@ -3,8 +3,7 @@ package app.folddock
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
-import android.graphics.Canvas
-import android.graphics.Paint
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
@@ -29,9 +28,8 @@ class WidgetStack(
     private var way = 0
     private var vt: VelocityTracker? = null
     private var anim: ValueAnimator? = null
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var glow = 1f
-    private val fade = Runnable { ValueAnimator.ofFloat(glow, 0.45f).setDuration(400).apply { addUpdateListener { glow = it.animatedValue as Float; invalidate() } }.start() }
+    /** The same dots as the home screen's, on a faint pill of their own so they show on any widget. */
+    private val dots = PageDots(c).apply { fades = true; stay = 3000L; count = n; current = start; background = rounded(0x66000000, dp(6).toFloat()) }
     private val tick = object : Runnable {
         override fun run() { if (way == 0) settle(pos.roundToInt() + 1, false); postDelayed(this, every * 1000L) }
     }
@@ -39,13 +37,14 @@ class WidgetStack(
     init {
         clipChildren = true
         views.forEach { addView(it, LayoutParams(-1, -1)) }
+        addView(dots, LayoutParams(dp(14 + 9 * (n - 1) + 12), dp(11), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = FolderTile.space(c, 6).bottom })
         contentDescription = "Widget stack"
     }
 
     override fun onLayout(ch: Boolean, l: Int, t: Int, r: Int, b: Int) { super.onLayout(ch, l, t, r, b); arrange() }
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); postDelayed(fade, 1500); timer() }
-    override fun onDetachedFromWindow() { removeCallbacks(tick); removeCallbacks(fade); anim?.cancel(); super.onDetachedFromWindow() }
-    override fun onWindowVisibilityChanged(v: Int) { super.onWindowVisibilityChanged(v); timer() }
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); timer() }
+    override fun onDetachedFromWindow() { removeCallbacks(tick); anim?.cancel(); super.onDetachedFromWindow() }
+    override fun onWindowVisibilityChanged(v: Int) { super.onWindowVisibilityChanged(v); timer(); if (v == VISIBLE) dots.wake() }
     private fun timer() { removeCallbacks(tick); if (every > 0 && windowVisibility == VISIBLE) postDelayed(tick, every * 1000L) }
 
     private fun arrange() {
@@ -58,19 +57,18 @@ class WidgetStack(
             v.visibility = if (abs(d) < 1f) VISIBLE else INVISIBLE
             v.translationX = d * width
         }
-        invalidate()
+        dots.current = pos.roundToInt().mod(n)
     }
 
     private fun settle(to: Int, byHand: Boolean) {
         anim?.cancel()
-        removeCallbacks(fade); glow = 1f
+        dots.wake()
         anim = ValueAnimator.ofFloat(pos, to.toFloat()).setDuration(260).apply {
             interpolator = DecelerateInterpolator()
             addUpdateListener { pos = it.animatedValue as Float; arrange() }
             start()
         }
         onTurn(to.mod(n), byHand)
-        postDelayed(fade, 1500)
     }
 
     // The home screen's pages and drawer also want swipes, so hold them off until the direction is clear.
@@ -85,7 +83,7 @@ class WidgetStack(
                 if (dy > slop && dy >= dx) { way = 2; parent.requestDisallowInterceptTouchEvent(false) }
                 else if (dx > slop) {
                     way = 1; anim?.end(); pos = pos.roundToInt().mod(n).toFloat(); from = pos; x0 = e.rawX
-                    vt = VelocityTracker.obtain(); removeCallbacks(fade); glow = 1f
+                    vt = VelocityTracker.obtain()
                 }
             }
         }
@@ -102,7 +100,7 @@ class WidgetStack(
         val raw = MotionEvent.obtain(e).apply { setLocation(e.rawX, e.rawY) }
         vt?.addMovement(raw); raw.recycle()
         when (e.actionMasked) {
-            MotionEvent.ACTION_MOVE -> { pos = from - ((e.rawX - x0) / width.coerceAtLeast(1)).coerceIn(-1f, 1f); arrange() }
+            MotionEvent.ACTION_MOVE -> { pos = from - ((e.rawX - x0) / width.coerceAtLeast(1)).coerceIn(-1f, 1f); arrange(); dots.wake() }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                 vt?.computeCurrentVelocity(1000)
                 val v = vt?.xVelocity ?: 0f
@@ -118,18 +116,5 @@ class WidgetStack(
             }
         }
         return true
-    }
-
-    override fun dispatchDraw(cv: Canvas) {
-        super.dispatchDraw(cv)
-        val r = dp(3).toFloat(); val gap = dp(10).toFloat()
-        val y = height - dp(9).toFloat(); val left = width / 2f - (n - 1) * gap / 2
-        val now = pos.roundToInt().mod(n)
-        for (i in 0 until n) {
-            paint.color = 0xFF000000.toInt(); paint.alpha = (70 * glow).toInt()
-            cv.drawCircle(left + i * gap, y, r + dp(1), paint)
-            paint.color = 0xFFFFFFFF.toInt(); paint.alpha = ((if (i == now) 255 else 110) * glow).toInt()
-            cv.drawCircle(left + i * gap, y, r, paint)
-        }
     }
 }

@@ -7,8 +7,8 @@ android {
         applicationId = "app.folddock"
         minSdk = 33
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.11"
+        versionCode = 12
+        versionName = "0.12"
     }
     // The same key everywhere, so a build from GitHub installs over one from this PC.
     signingConfigs {

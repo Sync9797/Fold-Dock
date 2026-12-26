@@ -1,3 +1,6 @@
-- New page dots: the current page is a pill that glides along as you swipe, in your wallpaper colours
-- The dots on the home screen fade out a few seconds after you change pages
-- Enlarged folders line up with widgets, and holding one now offers Fine positioning: move and size it in small steps, layer it, and set the space around it and the padding inside
+- New sliders for the empty space at the sides, top and bottom of the home screen, for each screen. Settings, Home screen
+- The section bar now turns a whole page at a time, five sections on the cover screen, with none cut off
+- A folder in the app list shows only in the section it was made in. Hold it and tap Section to change that
+- Hold a folder in the app list and drag it to put a copy on the home screen
+- Backup has its own page in Settings. One file holds your settings, layouts, app sections, folders, widgets and your own icons, and restoring now brings widgets back after a reinstall
+- Stacked widgets use the same page dots as the home screen, and they fade a few seconds after you turn the stack

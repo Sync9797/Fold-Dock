@@ -16,9 +16,9 @@ class Act(val icon: Int, val name: String, val go: () -> Unit)
 
 /**
  * The menu for holding an app: its name, its own shortcuts, then what the launcher can do with it.
- * [close] runs before anything that is picked.
+ * [close] runs before anything that is picked. A folder has only a [name].
  */
-fun appMenuView(c: Context, a: AppInfo, acts: List<Act>, close: () -> Unit): LinearLayout {
+fun appMenuView(c: Context, a: AppInfo?, acts: List<Act>, name: String = a?.label.orEmpty(), close: () -> Unit): LinearLayout {
     val pal = Palette(c)
     val la = c.getSystemService(LauncherApps::class.java)
     fun press(v: View) { TypedValue().also { c.theme.resolveAttribute(android.R.attr.selectableItemBackground, it, true) }
@@ -30,16 +30,16 @@ fun appMenuView(c: Context, a: AppInfo, acts: List<Act>, close: () -> Unit): Lin
         background = rounded(pal.surface, c.dp(26).toFloat()); clipToOutline = true; elevation = c.dp(8).toFloat()
 
         addView(LinearLayout(c).apply {
-            gravity = Gravity.CENTER_VERTICAL; setPadding(c.dp(20), c.dp(6), c.dp(8), 0)
-            addView(text(a.label, 17f).apply { typeface = android.graphics.Typeface.create("sans-serif-medium", 0) }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(ImageView(c).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(c.dp(20), c.dp(6), c.dp(8), 0); minimumHeight = c.dp(54)
+            addView(text(name, 17f).apply { typeface = android.graphics.Typeface.create("sans-serif-medium", 0) }, LinearLayout.LayoutParams(0, -2, 1f))
+            if (a != null) addView(ImageView(c).apply {
                 setImageResource(R.drawable.act_info); setColorFilter(pal.text); contentDescription = "App info"
                 setPadding(c.dp(12), c.dp(12), c.dp(12), c.dp(12))
                 setOnClickListener { close(); runCatching { la.startAppDetailsActivity(a.component, a.user, null, null) } }
             }, LinearLayout.LayoutParams(c.dp(48), c.dp(48)))
         })
 
-        shortcuts(c, la, a).forEach { (name, icon, go) ->
+        if (a != null) shortcuts(c, la, a).forEach { (name, icon, go) ->
             addView(LinearLayout(c).apply {
                 gravity = Gravity.CENTER_VERTICAL; setPadding(c.dp(20), c.dp(6), c.dp(16), c.dp(6)); press(this)
                 addView(ImageView(c).apply { setImageDrawable(icon) }, LinearLayout.LayoutParams(c.dp(32), c.dp(32)).apply { marginEnd = c.dp(16) })

@@ -109,6 +109,13 @@ object Prefs {
     fun defScale(s: String) = if (s == "inner") 85 else 100
     fun homeScale(c: Context) = (if (c.isInner) "inner" else "cover").let { of(c).getInt("scale_$it", defScale(it)) } / 100f
     /** Icon sizes in dp: loose on a page, and inside an enlarged folder. */
+    /** Empty space at the "side", "top" or "bottom" of the home screen held upright, in dp. Follows the size until it is set. */
+    fun edge(c: Context, at: String) = of(c).getInt(edgeKey(c, at), usualEdge(c, at))
+    fun edgeKey(c: Context, at: String) = "edge_${at}_${if (c.isInner) "inner" else "cover"}"
+    fun usualEdge(c: Context, at: String) = c.resources.displayMetrics.run {
+        val whole = when (at) { "side" -> minOf(widthPixels, heightPixels); "top" -> maxOf(widthPixels, heightPixels); else -> 0 }
+        Math.round(whole * (1 - homeScale(c)) / 2 / density)
+    }
     fun homeIcon(c: Context) = 58 * iconScale(c) * homeScale(c)
     fun tileIcon(c: Context) = 48 * iconScale(c) * homeScale(c)
     fun iconScale(c: Context) = of(c).getInt("icon_scale", 100) / 100f

@@ -145,6 +145,29 @@ class CellGrid(c: Context, var cols: Int, var rows: Int) : ViewGroup(c) {
     }
 }
 
+/** A row that turns a full page at a time, so nothing in it is ever cut off. */
+@SuppressLint("ViewConstructor", "ClickableViewAccessibility")
+class PageStrip(c: Context, private val onPage: (Int) -> Unit) : android.widget.HorizontalScrollView(c) {
+    private var from = 0; private var flung = false
+    val page get() = if (width == 0) 0 else Math.round(scrollX / width.toFloat())
+    init { isHorizontalScrollBarEnabled = false; isFillViewport = true; overScrollMode = OVER_SCROLL_NEVER }
+
+    fun turn(to: Int) { smoothScrollTo(to.coerceAtLeast(0) * width, 0) }
+    override fun onInterceptTouchEvent(e: android.view.MotionEvent): Boolean { if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) from = page; return super.onInterceptTouchEvent(e) }
+    override fun fling(v: Int) { flung = true; turn(from + if (v > 0) 1 else -1) }
+    override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+        flung = false
+        val r = super.onTouchEvent(e)
+        if (!flung && (e.actionMasked == android.view.MotionEvent.ACTION_UP || e.actionMasked == android.view.MotionEvent.ACTION_CANCEL)) {
+            // A quarter of the way is enough to mean it.
+            val by = scrollX - from * width
+            turn(from + if (by > width / 4) 1 else if (by < -width / 4) -1 else 0)
+        }
+        return r
+    }
+    override fun onScrollChanged(l: Int, t: Int, ol: Int, ot: Int) { super.onScrollChanged(l, t, ol, ot); onPage(page) }
+}
+
 /** Which page is showing: a dot for each, and the current one stretched to a pill that glides along as pages turn. */
 @SuppressLint("ViewConstructor")
 class PageDots(c: Context, private val rgb: Int = 0xFFFFFF, private val accent: Int = c.getColor(android.R.color.system_accent1_100)) : View(c) {

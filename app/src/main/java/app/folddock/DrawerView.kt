@@ -65,6 +65,8 @@ class DrawerView(
     private var filling: DrawerFolder? = null
     var onBatch: () -> Unit = {}
     var onAddHome: ((List<AppInfo>) -> Unit)? = null
+    /** A folder was held. */
+    var onFolder: ((DrawerFolder, View) -> Unit)? = null
     private val tray = LinearLayout(c)
     private val count = TextView(c)
     private var pageRows = 5
@@ -78,6 +80,8 @@ class DrawerView(
     /** Other places to look for what was typed. */
     private val beyond = HorizontalScrollView(c)
     private val tabs = LinearLayout(c)
+    /** Thumb layout: which page of sections is showing. */
+    private val tabDots = PageDots(c, pal.text, pal.accent)
     private var tab: String? = last
     private val list = RecyclerView(c)
     /** Folders, in a row that stays put above the apps. */
@@ -180,7 +184,7 @@ class DrawerView(
 
     private fun rowsThatFit() = ((if (thumb) room.height - dp(64 + 24) - (if (shelf.visibility == VISIBLE) dp(98) else 0) else list.height) / dp(96)).coerceAtLeast(1)
 
-    fun reset() { closeFolder(); tab = last; picked = null; filling = null; searching = false; if (search.text.isNotEmpty()) search.setText(""); list.scrollToPosition(0); hideKeyboard(); refresh() }
+    fun reset() { closeFolder(); tab = last; sought = false; picked = null; filling = null; searching = false; if (search.text.isNotEmpty()) search.setText(""); list.scrollToPosition(0); hideKeyboard(); refresh() }
     /** Says what the next tap is for, or null for the usual text. */
     fun prompt(s: String?) { search.hint = s ?: "Search apps"; asked = s; refresh() }
     private var asked: String? = null
@@ -226,10 +230,10 @@ class DrawerView(
         // Only as tall as its apps, so a short section sits at the bottom.
         room.addView(body, FrameLayout.LayoutParams(-1, -2, android.view.Gravity.BOTTOM))
         addView(room, LayoutParams(-1, 0, 1f).apply { topMargin = dp(16) })
-        addView(HorizontalScrollView(context).apply {
-            isHorizontalScrollBarEnabled = false; isFillViewport = true
+        addView(PageStrip(context) { tabDots.current = it }.apply {
             background = rounded(pal.raised, dp(26).toFloat()); clipToOutline = true; addView(tabs)
         }, LayoutParams(-1, dp(58)).apply { setMargins(dp(14), dp(6), dp(14), dp(4)) })
+        addView(tabDots, LayoutParams(-1, dp(10)))
     }
 
     /** Starts selecting with [a] ticked, or stops when null. */
@@ -261,7 +265,7 @@ class DrawerView(
                 setPadding(dp(11), dp(11), dp(11), dp(11)); setOnClickListener { select(null) }
             }, LayoutParams(dp(44), dp(44)))
         }
-        addView(tray, if (thumb) childCount - 1 else childCount, LayoutParams(-1, dp(62)).apply { setMargins(dp(14), dp(6), dp(14), dp(if (thumb) 0 else 10)) })
+        addView(tray, if (thumb) indexOfChild(tabs.parent as View) else childCount, LayoutParams(-1, dp(62)).apply { setMargins(dp(14), dp(6), dp(14), dp(if (thumb) 0 else 10)) })
     }
 
     private fun apps(n: Int) = if (n == 1) "1 app" else "$n apps"
@@ -314,7 +318,7 @@ class DrawerView(
         e.requestFocus()
     }
     private fun newFolder(l: List<AppInfo>) = ask("New folder for ${apps(l.size)}", "") { n ->
-        DrawerFolders.fill(context, DrawerFolders.list(context), DrawerFolder(n, mutableListOf()), l.map { it.key })
+        DrawerFolders.fill(context, DrawerFolders.list(context), DrawerFolder(n, mutableListOf(), if (filling != null) last else tab), l.map { it.key })
         finish("Folders are at the top of your apps")
     }
     private fun addTo(all: List<DrawerFolder>, f: DrawerFolder, l: List<AppInfo>) {
@@ -350,18 +354,34 @@ class DrawerView(
                     if (l == null) openFolder(f) else if (l.isNotEmpty()) addTo(folders, f, l)
                 }
                 // The panel over other apps can't show the dialogs these need.
-                if (overWallpaper) setOnLongClickListener { folderMenu(this, f); true }
+                if (overWallpaper) setOnLongClickListener { onFolder?.invoke(f, this); true }
             }, LayoutParams(cell, dp(98)))
         }
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); if (w != ow) post { refresh() } }
 
-    private fun folderMenu(v: View, f: DrawerFolder) = PopupMenu(context, v, android.view.Gravity.END).apply {
-        menu.add("Rename").setOnMenuItemClickListener { ask("Rename folder", f.name) { f.name = it; DrawerFolders.save(context, folders); changed() }; true }
-        menu.add("Choose apps").setOnMenuItemClickListener { choose(f); true }
-        menu.add("Remove folder").setOnMenuItemClickListener { DrawerFolders.save(context, folders.filter { it !== f }); changed(); true }
-    }.show()
+    /** What holding a folder offers, besides dragging it to the home screen. */
+    fun folderActs(f: DrawerFolder) = listOf(
+        Act(R.drawable.act_section, "Section") {
+            val to = sections
+            android.app.AlertDialog.Builder(context).setTitle("Show ${f.name} in")
+                .setSingleChoiceItems(to.map { it.name }.toTypedArray(), to.indexOfFirst { it.id == home(f) }) { d, i ->
+                    change(f) { it.section = to[i].id }; d.dismiss()
+                }.setNegativeButton("Cancel", null).show()
+        },
+        Act(R.drawable.act_select, "Choose apps") { choose(f) },
+        Act(R.drawable.act_edit, "Rename") { ask("Rename folder", f.name) { n -> change(f) { it.name = n } } },
+        Act(R.drawable.act_remove, "Remove") { DrawerFolders.save(context, DrawerFolders.list(context).also { it.remove(stored(it, f)) }); changed() },
+    )
+    private fun change(f: DrawerFolder, how: (DrawerFolder) -> Unit) {
+        val all = DrawerFolders.list(context)
+        stored(all, f)?.let { how(it); DrawerFolders.save(context, all) }
+        changed()
+    }
+    /** The apps of [f] to show, for a copy on the home screen. */
+    fun shownIn(f: DrawerFolder) = inside(f).map { it.key }
+
     /** The folder as it is stored now. Folders have no ids, so by name and apps. */
     private fun stored(all: List<DrawerFolder>, f: DrawerFolder) = all.firstOrNull { it.name == f.name && it.apps.toSet() == f.apps.toSet() }
 
@@ -442,7 +462,7 @@ class DrawerView(
         val f = v?.tag as? DrawerFolder; val other = (v as? IconView)?.app
         if (f != null) stored(all, f)?.let { DrawerFolders.fill(context, all, it, it.apps + key); changed() }
         else if (other != null) {
-            DrawerFolders.fill(context, all, DrawerFolder("Folder", mutableListOf()), listOf(other, key)); changed()
+            DrawerFolders.fill(context, all, DrawerFolder("Folder", mutableListOf(), tab), listOf(other, key)); changed()
             ask("Name the folder", "") { n ->
                 val l = DrawerFolders.list(context)
                 l.firstOrNull { key in it.apps }?.name = n
@@ -578,11 +598,12 @@ class DrawerView(
         if (thumb) search.visibility = if (searching) VISIBLE else GONE
         drawTabs(q.isEmpty() && !searching && Prefs.of(context).getBoolean("categories", true))
         folders = DrawerFolders.list(context)
-        // A section shows the folders holding any of its apps.
-        drawShelf(if (q.isNotEmpty() || searching || filling != null) emptyList() else folders.filter { f -> inside(f).any { tab == null || section(it) == tab } })
+        // Each folder is in one section. Its apps still show by themselves in any other section they belong to.
+        val here = folders.filter { f -> inside(f).isNotEmpty() && (tab == null || home(f) == tab) }
+        drawShelf(if (q.isNotEmpty() || searching || filling != null) emptyList() else here)
         if (paged && (if (thumb) room else list).height > 0) pageRows = rowsThatFit()
         if (q.isEmpty()) {
-            val away = if (searching || filling != null) emptySet() else folders.flatMap { it.apps }.toSet()
+            val away = if (searching || filling != null) emptySet() else here.flatMap { it.apps }.toSet()
             shown = Apps.sorted(context).filter { it.key !in away && (tab == null || section(it) == tab) }
             val top = if (tab == null && !paged && Prefs.sort(context) != "used") Apps.mostUsed(context, cols) else emptyList()
             entries = if (top.isEmpty()) emptyList() else if (Prefs.sort(context) == "category") top else top + ""
@@ -636,16 +657,21 @@ class DrawerView(
     private fun drawTabs(show: Boolean) {
         tabs.removeAllViews()
         if (thumb) (tabs.parent as View?)?.visibility = if (show) VISIBLE else GONE
-        if (!show) return
-        val used = Apps.visible(context).map { section(it) }.toSet()
+        if (!show) { tabDots.visibility = GONE; return }
+        val used = Apps.visible(context).map { section(it) }.toSet() + DrawerFolders.list(context).mapNotNull { home(it) }
         if (tab !in used) tab = null
         tabIds = listOf(null) + sections.map { it.id }.filter { it in used }
         if (thumb) {
             val dotted = Apps.visible(context).filter { it.pkg in Apps.dotted }.map { section(it) }.toSet()
-            // Eight at a time, and half of the next to show that the row scrolls.
+            // Whole pages: five on a narrow screen. A wide one shows as many as fit, shared evenly between the pages.
             val wide = (if (width > 0) width else resources.displayMetrics.widthPixels) - dp(28)
-            val cell = if (tabIds.size > 8) (wide / 8.5f).toInt() else 0
-            tabIds.forEach { t ->
+            val most = if (wide > dp(480)) wide / dp(54) else 5
+            val pages = (tabIds.size + most - 1) / most
+            val per = if (most == 5) 5 else (tabIds.size + pages - 1) / pages
+            if (wide != tabsWide) { tabsWide = wide; sought = false }
+            tabsPer = per; tabDots.count = pages; tabDots.visibility = if (pages > 1) VISIBLE else GONE
+            fun cell(n: Int) = if (pages == 1) LayoutParams(0, -1, 1f) else LayoutParams((n % per + 1) * wide / per - n % per * wide / per, -1)
+            tabIds.forEachIndexed { n, t ->
                 tabs.addView(FrameLayout(context).apply {
                     contentDescription = sections.firstOrNull { it.id == t }?.name ?: "All apps"
                     isSelected = t == tab
@@ -657,8 +683,10 @@ class DrawerView(
                         FrameLayout.LayoutParams(dp(30), dp(4), android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(3) })
                     setOnClickListener { pick(t) }
                     if (t != null) setOnLongClickListener { settings("section:$t"); true }
-                }, if (cell > 0) LayoutParams(cell, -1) else LayoutParams(0, -1, 1f))
+                }, cell(n))
             }
+            // The last page is as wide as the others.
+            if (pages > 1) for (n in tabIds.size until pages * per) tabs.addView(View(context), cell(n))
             reveal()
             return
         }
@@ -678,18 +706,24 @@ class DrawerView(
     private var tabIds: List<String?> = listOf(null)
     private fun section(a: AppInfo) = Sections.of(context, a, sectionIds)
 
+    /** The section a folder is in. */
+    private fun home(f: DrawerFolder) = f.section?.takeIf { it in sectionIds } ?: inside(f).groupingBy { section(it) }.eachCount().maxByOrNull { it.value }?.key
+
     private fun pick(t: String?) {
         tab = t; if (filling == null) last = t
         list.scrollToPosition(0); refresh()
     }
 
     private var revealed: String? = null
+    private var sought = false
+    private var tabsWide = 0; private var tabsPer = 5
     /** Brings the section just opened to the middle of the row. */
     private fun reveal() {
-        if (tab == revealed) return
-        revealed = tab
+        if (tab == revealed && sought) return
+        revealed = tab; sought = true
         val at = tabIds.indexOf(tab)
-        tabs.post { tabs.getChildAt(at)?.let { v -> (tabs.parent as HorizontalScrollView).let { it.smoothScrollTo(v.left - (it.width - v.width) / 2, 0) } } }
+        if (thumb) tabs.post { (tabs.parent as PageStrip).turn(at / tabsPer) }
+        else tabs.post { tabs.getChildAt(at)?.let { v -> (tabs.parent as HorizontalScrollView).let { it.smoothScrollTo(v.left - (it.width - v.width) / 2, 0) } } }
     }
 
     // Pulling down while the list is at the top closes the sheet.

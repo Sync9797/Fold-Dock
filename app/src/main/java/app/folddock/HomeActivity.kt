@@ -90,9 +90,11 @@ class HomeActivity : Activity() {
         // Turned on its side, the inner screen keeps its pages about as wide as they were, or everything would be stretched.
         val most = if (wide && span == 1) minOf(widthPixels * Prefs.homeScale(this@HomeActivity), heightPixels * Prefs.homeScale(this@HomeActivity) * 1.05f)
             else widthPixels * Prefs.homeScale(this@HomeActivity)
-        ((widthPixels - most) / 2).toInt()
+        ((widthPixels - most) / 2 + own("side")).toInt().coerceAtLeast(0)
     }
-    private val above get() = if (wide) 0 else (resources.displayMetrics.heightPixels * (1 - Prefs.homeScale(this)) / 2).toInt()
+    private val above get() = if (wide) own("top").coerceAtLeast(0) else dp(Prefs.edge(this, "top"))
+    /** How much more space was asked for than the size alone gives. */
+    private fun own(at: String) = dp(Prefs.edge(this, at) - Prefs.usualEdge(this, at))
     /** The inner screen, turned on its side. */
     private val wide get() = isInner && resources.displayMetrics.run { widthPixels > heightPixels }
 
@@ -102,7 +104,7 @@ class HomeActivity : Activity() {
      */
     private fun shrink(height: Float): Float {
         if (!wide || height <= 0) return 1f
-        val more = resources.displayMetrics.run { widthPixels - heightPixels - widthPixels * (1 - Prefs.homeScale(this@HomeActivity)) / 2 }
+        val more = resources.displayMetrics.run { widthPixels - heightPixels - dp(Prefs.edge(this@HomeActivity, "top")) + above }.toFloat()
         return (height / (height + more)).coerceIn(0.5f, 1f)
     }
     private fun fitted(v: View, i: Item): View = if (!wide || i.page < 0) v else
@@ -297,6 +299,14 @@ class HomeActivity : Activity() {
             l.forEach { a -> layout.placeAnywhere(Item(Item.APP, key = a.key), page) }
             closeDrawer(true); commit()
         }
+        drawer.onFolder = { f, v ->
+            // The home screen gets a copy, so changing either leaves the other alone.
+            val item = Item(Item.FOLDER, title = f.name, apps = drawer.shownIn(f).toMutableList())
+            val acts = drawer.folderActs(f).toMutableList()
+            if (!Prefs.locked(this)) acts.add(0, Act(R.drawable.act_add, "Add to Home") { addToHome(item) })
+            showMenu(v, appMenuView(this, null, acts, f.name) { popup?.dismiss() }, dp(290))
+            trackDrag(v, item, null, true)
+        }
         drawer.visibility = View.INVISIBLE
         root.addView(drawer, FrameLayout.LayoutParams(-1, -1))
         leave = TextView(this).apply {
@@ -306,7 +316,7 @@ class HomeActivity : Activity() {
         root.addView(leave, FrameLayout.LayoutParams(dp(180), dp(48), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         root.setOnApplyWindowInsetsListener { _, wi ->
             val i = wi.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            column.setPadding(i.left, i.top + dp(8), i.right, i.bottom)
+            column.setPadding(i.left, i.top + dp(8), i.right, i.bottom + dp(Prefs.edge(this, "bottom")))
             insets = i; edit?.setPadding(i.left, i.top, i.right, i.bottom)
             for (v in listOf(remove, leave)) (v.layoutParams as FrameLayout.LayoutParams).topMargin = i.top + dp(8)
             if (Prefs.drawerDark(this)) drawer.topInset = i.top else (drawer.layoutParams as FrameLayout.LayoutParams).topMargin = i.top
@@ -524,9 +534,9 @@ class HomeActivity : Activity() {
     }
 
     private fun startDrag(v: View, d: Drag) {
-        val grid = if (d.folder != null) folderGrid else if (d.fresh) drawer.grid else null
+        val grid = if (d.folder != null) folderGrid else if (d.fresh && d.item.type == Item.APP) drawer.grid else null
         // The lock is for the home screen, so apps can still be moved in the drawer.
-        if (Prefs.locked(this) && !d.fresh) { Toast.makeText(this, "The home screen is locked. Unlock it in FoldDock settings", Toast.LENGTH_SHORT).show(); return }
+        if (Prefs.locked(this) && (!d.fresh || d.item.type == Item.FOLDER)) { Toast.makeText(this, "The home screen is locked. Unlock it in FoldDock settings", Toast.LENGTH_SHORT).show(); return }
         val shadow = object : View.DragShadowBuilder(v) {
             override fun onProvideShadowMetrics(size: Point, touch: Point) {
                 super.onProvideShadowMetrics(size, touch); touch.set(size.x / 2, size.y / 2)
@@ -806,7 +816,7 @@ class HomeActivity : Activity() {
                 if (carrying) {
                     val top = atTop(e.y)
                     leaving(top)
-                    if (top) drawer.dragDone() else drawer.dragOver(d.item.key!!, e.x, e.y)
+                    if (top) drawer.dragDone() else if (d.item.type == Item.APP) drawer.dragOver(d.item.key!!, e.x, e.y)
                     return true
                 }
                 val side = if (e.x < dp(28)) -1 else if (e.x > root.width - dp(28)) 1 else 0
@@ -833,7 +843,7 @@ class HomeActivity : Activity() {
                 }
                 if (carrying) {
                     val out = carriedOut; val top = atTop(e.y)
-                    if (top) { putDown(); addToHome(d.item) } else { drawer.dragOver(d.item.key!!, e.x, e.y); drawer.dropHere(d.item.key!!, out); putDown() }
+                    if (top) { putDown(); addToHome(d.item) } else if (d.item.type != Item.APP) putDown() else { drawer.dragOver(d.item.key!!, e.x, e.y); drawer.dropHere(d.item.key!!, out); putDown() }
                     return true
                 }
                 if (overRemove(e.x, e.y)) removeItem(d.item, d.folder)

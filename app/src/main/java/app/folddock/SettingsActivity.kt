@@ -70,7 +70,8 @@ class SettingsActivity : Activity() {
         Page("gestures", "Gestures", "Swipes, double tap, two fingers", R.drawable.set_gesture, ::gesturesPage),
         Page("search", "Search and Google", "Search bar, Discover on the far left", R.drawable.set_search, ::searchPage),
         Page("dots", "Notifications", "Dots on app icons", R.drawable.set_bell, ::dotsPage),
-        Page("privacy", "Privacy and data", "Hidden apps, backup and restore", R.drawable.set_lock, ::privacyPage),
+        Page("privacy", "Privacy and data", "Hidden apps, and what FoldDock can see", R.drawable.set_lock, ::privacyPage),
+        Page("backup", "Backup", "Save or bring back your settings, layouts and sections", R.drawable.set_backup, ::backupPage),
         Page("setup", "Setup", "Default home app and permissions", R.drawable.set_info, ::setupPage),
         Page("updates", "Updates", "Get new versions of FoldDock", R.drawable.act_update, ::updatesPage),
     )
@@ -189,8 +190,8 @@ class SettingsActivity : Activity() {
                 if (!isHome() && !bar) homeStep()
                 if (!taskbarOn()) taskbarStep()
             }
-            val groups = if (bar) listOf("only barapps taskbar", "icons theme", "drawer sections", "dots privacy setup updates")
-                else listOf("home manager icons theme", "drawer sections", "taskbar barapps only", "gestures search dots", "privacy setup updates")
+            val groups = if (bar) listOf("only barapps taskbar", "icons theme", "drawer sections", "dots privacy backup setup updates")
+                else listOf("home manager icons theme", "drawer sections", "taskbar barapps only", "gestures search dots", "privacy backup setup updates")
             groups.forEach { g -> newCard(); g.split(' ').forEach { id -> pages.first { it.id == id }.let { p -> link(p.name, p.sub, p.icon) { open(p.id) } } } }
         } else {
             val found = index.filter { q.lowercase() in "${it.title} ${it.sub.orEmpty()} ${it.page.name}".lowercase() }
@@ -273,8 +274,14 @@ class SettingsActivity : Activity() {
         }
         head("Size")
         for (s in if (isInner) listOf("inner", "cover") else listOf("cover", "inner"))
-            slider(if (s == "inner") "Inner screen" else "Cover screen", "scale_$s", Prefs.defScale(s), 70, 100, 5)
+            slider(if (s == "inner") "Inner screen" else "Cover screen", "scale_$s", Prefs.defScale(s), 70, 100, 5, done = { if ((s == "inner") == isInner) box.post { fill() } })
         row("What this changes", "Widgets, folders, icons and the dock on the home screen. Smaller leaves more space around them", null)
+        head(if (isInner) "Empty space, inner screen" else "Empty space, cover screen")
+        for ((at, name, most) in listOf(Triple("side", "Sides", if (isInner) 160 else 80), Triple("top", "Top", 200), Triple("bottom", "Bottom", 120)))
+            slider(name, Prefs.edgeKey(this, at), Prefs.usualEdge(this, at), 0, most, 2, " dp")
+        row("Back to the usual space", "Follows the size above. The ${if (isInner) "cover" else "inner"} screen has its own space, set from here while you're using it", null).setOnClickListener {
+            Prefs.of(this).edit().apply { for (at in listOf("side", "top", "bottom")) remove(Prefs.edgeKey(this@SettingsActivity, at)) }.apply(); box.post { fill() }
+        }
         head("Show")
         toggle("App names", "labels", true)
         toggle("Hide the status bar", "hide_status", false, "On the home screen only. Swipe down from the top to see it")
@@ -809,9 +816,14 @@ class SettingsActivity : Activity() {
             // Needed to turn it off too, or the lock would mean nothing.
             unlock { Prefs.of(this).edit().putBoolean("hidden_lock", !sw.isChecked).apply(); fill() }
         }
-        head("Backup")
+        head("Your data")
+        row("Nothing leaves your phone", "The internet is only used to look for updates on GitHub. The taskbar sees which app is open, not what's in it", null)
+    }
+
+    private fun backupPage() {
+        newCard()
         @Suppress("DEPRECATION")
-        row("Save a backup", "Settings, layouts, sections and the hidden apps list, in one file you choose where to keep", null).setOnClickListener {
+        row("Save a backup", "One file, kept where you choose", null).setOnClickListener {
             startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
                 .setType("application/json").putExtra(Intent.EXTRA_TITLE, "folddock-${java.time.LocalDate.now()}.json"), 2)
         }
@@ -819,8 +831,53 @@ class SettingsActivity : Activity() {
         row("Restore a backup", "Replaces your current settings and layouts", null).setOnClickListener {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 3)
         }
-        head("Your data")
-        row("Nothing leaves your phone", "FoldDock has no internet access. The taskbar sees which app is open, not what's in it", null)
+        head("What's in it")
+        row("Settings", "Everything on these pages, and the hidden apps list", null)
+        row("Layouts", "The home pages, dock, taskbar, folders and widgets of both screens", null)
+        row("App sections", "Your sections, the apps you moved, and folders in the app list", null)
+        row("Your own names and icons", "Including icons made from pictures", null)
+        head("After a restore")
+        row("Some widgets need setting up again", "What you chose inside a widget is kept by its own app, not by FoldDock", null)
+    }
+
+    private fun askRestore(p: Backup.Plan) {
+        val n = p.wanted.size
+        AlertDialog.Builder(this).setTitle("Restore this backup?")
+            .setMessage(listOfNotNull(p.saved?.let { d -> "Saved " + runCatching { java.time.LocalDate.parse(d)
+                .format(java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.LONG)) }.getOrDefault(d) + "." },
+                "It replaces your current settings, layouts and app sections.",
+                if (n == 0) null else "${if (n == 1) "One widget has" else "$n widgets have"} to be added again. Android may ask you to allow that.",
+            ).joinToString("\n\n"))
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Restore") { _, _ -> Backup.plan = p; restore() }.show()
+    }
+
+    /** Adds the missing widgets one by one, as Android may ask about each, then puts the backup in place. */
+    private fun restore() {
+        val p = Backup.plan ?: return
+        while (true) {
+            val w = p.wanted.firstOrNull() ?: break
+            val id = Widgets.host(this).allocateAppWidgetId()
+            if (runCatching { AppWidgetManager.getInstance(this).bindAppWidgetIdIfAllowed(id, w.user, w.provider, null) }.getOrDefault(false)) {
+                p.ids[w.old] = id; p.wanted.removeFirst(); continue
+            }
+            Backup.asking = id; Backup.askedInner = isInner
+            @Suppress("DEPRECATION")
+            if (runCatching { startActivityForResult(Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, w.provider).putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER_PROFILE, w.user), 6) }.isSuccess) return
+            widgetAnswer(false)
+        }
+        Backup.plan = null
+        val ok = runCatching { Backup.apply(this, p) }.isSuccess
+        Toast.makeText(this, when { !ok -> "Couldn't restore that backup"; p.lost == 0 -> "Backup restored"
+            p.lost == 1 -> "Backup restored, except for one widget"; else -> "Backup restored, except for ${p.lost} widgets" }, Toast.LENGTH_LONG).show()
+        if (ok) { Apps.reload(this); recreate() }
+    }
+    private fun widgetAnswer(yes: Boolean) {
+        val p = Backup.plan ?: return
+        val w = p.wanted.removeFirstOrNull() ?: return
+        if (yes) p.ids[w.old] = Backup.asking else { Widgets.host(this).deleteAppWidgetId(Backup.asking); p.lost++ }
+        Backup.asking = 0
     }
 
     private fun hiddenPage() {
@@ -852,12 +909,17 @@ class SettingsActivity : Activity() {
             if (res != RESULT_OK) { Widgets.host(this).deleteAppWidgetId(barWidget); barWidget = 0 } else if (req == 4) setUpBarWidget() else keepBarWidget()
             return
         }
+        if (req == 6) {
+            // Folding the phone closes the question without an answer, so it is asked again.
+            if (res != RESULT_OK && isInner != Backup.askedInner) { Widgets.host(this).deleteAppWidgetId(Backup.asking); Backup.asking = 0 }
+            else widgetAnswer(res == RESULT_OK)
+            restore(); return
+        }
         val uri = d?.data
-        if (res != RESULT_OK || uri == null || req !in 2..3) return
-        val ok = runCatching { if (req == 2) Backup.write(this, uri) else Backup.read(this, uri) }.isSuccess
-        Toast.makeText(this, when { ok && req == 2 -> "Backup saved"; ok -> "Backup restored"; req == 2 -> "Couldn't save there"
-            else -> "That isn't a FoldDock backup. Nothing was changed" }, Toast.LENGTH_LONG).show()
-        if (ok && req == 3) { Apps.reload(this); recreate() }
+        if (res != RESULT_OK || uri == null) return
+        if (req == 2) Toast.makeText(this, if (runCatching { Backup.write(this, uri) }.isSuccess) "Backup saved" else "Couldn't save there", Toast.LENGTH_LONG).show()
+        if (req == 3) runCatching { Backup.read(this, uri) }.onSuccess { askRestore(it) }
+            .onFailure { Toast.makeText(this, "That isn't a FoldDock backup. Nothing was changed", Toast.LENGTH_LONG).show() }
     }
 
     // ---- Pieces ----------------------------------------------------------------------------
@@ -950,17 +1012,17 @@ class SettingsActivity : Activity() {
         row(title, sub, sw).setOnClickListener { sw.toggle() }
     }
 
-    private fun slider(title: String, key: String, def: Int, min: Int, max: Int, by: Int, live: (Int) -> Unit = {}) {
+    private fun slider(title: String, key: String, def: Int, min: Int, max: Int, by: Int, unit: String = "%", done: () -> Unit = {}, live: (Int) -> Unit = {}) {
         val p = Prefs.of(this)
-        val v = text("${p.getInt(key, def)}%", 15f, pal.accent)
+        val v = text("${p.getInt(key, def)}$unit", 15f, pal.accent)
         row(title, null, v)
         card!!.addView(SeekBar(this).apply {
             contentDescription = title; this.max = (max - min) / by; progress = (p.getInt(key, def) - min) / by
             progressTintList = ColorStateList.valueOf(pal.accent); thumbTintList = progressTintList
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar, n: Int, user: Boolean) { v.text = "${min + n * by}%"; if (user) live(min + n * by) }
+                override fun onProgressChanged(s: SeekBar, n: Int, user: Boolean) { v.text = "${min + n * by}$unit"; if (user) live(min + n * by) }
                 override fun onStartTrackingTouch(s: SeekBar) {}
-                override fun onStopTrackingTouch(s: SeekBar) = p.edit().putInt(key, min + s.progress * by).apply()
+                override fun onStopTrackingTouch(s: SeekBar) { p.edit().putInt(key, min + s.progress * by).apply(); done() }
             })
         }, LinearLayout.LayoutParams(-1, dp(44)).apply { marginStart = dp(6); marginEnd = dp(6); bottomMargin = dp(6) })
     }
