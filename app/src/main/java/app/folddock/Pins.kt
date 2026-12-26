@@ -38,11 +38,11 @@ object Pins {
                 val app = apps.firstOrNull { it.pkg == s.`package` && it.user == user } ?: return@forEach
                 val k = key(c, s)
                 val old = drawn[k]?.takeIf { it.first == s.lastChangedTimestamp && it.second.component == app.component }?.second
-                m[k] = old ?: AppInfo(app.component, user, k, label(s),
-                    icons().shortcut(runCatching { la.getShortcutIconDrawable(s, c.resources.displayMetrics.densityDpi) }.getOrNull(), app.icon), "", 0)
+                // A picked icon is left as it is, without the badge.
+                m[k] = old ?: AppInfo(app.component, user, k, Own.name(c, k) ?: label(s), Own.icon(c, k)?.let { icons().own(it) } ?: face(c, s, app, icons()), "", 0)
                     .apply { pin = true }.also {
                         drawn[k] = s.lastChangedTimestamp to it
-                        Prefs.of(c).run { if (getString(NAME + k, it.label) != it.label) edit().putString(NAME + k, it.label).apply() }
+                        Prefs.of(c).run { val l = label(s); if (getString(NAME + k, l) != l) edit().putString(NAME + k, l).apply() }
                     }
             }
         }
@@ -50,12 +50,24 @@ object Pins {
         m
     }.onFailure { Log.w("FoldDock", "shortcuts", it) }.getOrNull()
 
+    private fun face(c: Context, s: ShortcutInfo, app: AppInfo, icons: IconFactory) = icons.shortcut(
+        runCatching { c.getSystemService(LauncherApps::class.java).getShortcutIconDrawable(s, c.resources.displayMetrics.densityDpi) }.getOrNull(), app.icon)
+
+    /** How it looks without a picked icon. */
+    fun original(c: Context, a: AppInfo, icons: IconFactory): android.graphics.Bitmap {
+        val app = Apps.all.firstOrNull { it.pkg == a.pkg && it.user == a.user } ?: return a.icon
+        val q = LauncherApps.ShortcutQuery().setPackage(a.pkg).setShortcutIds(listOf(id(a.key))).setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+        val s = runCatching { c.getSystemService(LauncherApps::class.java).getShortcuts(q, a.user) }.getOrNull()?.firstOrNull() ?: return app.icon
+        return face(c, s, app, icons)
+    }
+
     /** Stands in for one Android doesn't have, or won't show just now. Null once its app is gone. */
     fun missing(c: Context, key: String): AppInfo? {
         val um = c.getSystemService(UserManager::class.java)
         val user = serial(key)?.let { um.getUserForSerialNumber(it) } ?: return null
         val app = Apps.all.firstOrNull { it.pkg == pkg(key) && it.user == user } ?: return null
-        return AppInfo(app.component, user, key, Prefs.of(c).getString(NAME + key, null) ?: app.label, app.icon, "", 0).apply { pin = true }
+        return AppInfo(app.component, user, key, Own.name(c, key) ?: Prefs.of(c).getString(NAME + key, null) ?: app.label,
+            Own.icon(c, key)?.let { IconFactory(c).own(it) } ?: app.icon, "", 0).apply { pin = true }
     }
     private const val NAME = "n_pin_"
 
@@ -106,6 +118,7 @@ object Pins {
                 .onFailure { Log.w("FoldDock", "unpin", it) }
         }
         Prefs.of(c).edit().apply { gone.forEach { remove(NAME + it.key) } }.apply()
+        gone.forEach { Own.forget(c, it.key) }
         Apps.reload(c, gone.map { it.pkg }.toSet())
     }
 }

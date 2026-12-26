@@ -664,7 +664,8 @@ class HomeActivity : Activity() {
 
     private fun appMenu(v: View, a: AppInfo, item: Item, folder: Item?, fresh: Boolean) {
         if (a.pin) {
-            val acts = if (Prefs.locked(this)) emptyList() else listOf(Act(R.drawable.act_remove, "Remove") { removeItem(item, folder) })
+            val acts = mutableListOf(edit(a))
+            if (!Prefs.locked(this)) acts.add(0, Act(R.drawable.act_remove, "Remove") { removeItem(item, folder) })
             showMenu(v, appMenuView(this, a, acts) { popup?.dismiss() }, dp(250)); return
         }
         val mine = a.user == Process.myUserHandle()
@@ -684,12 +685,13 @@ class HomeActivity : Activity() {
             }
             acts += Act(R.drawable.act_hide, "Hide") { Apps.hide(this, a.key); prefsSeen = prefsNow(); drawer.closeFolder(); drawer.refresh() }
         } else if (!Prefs.locked(this)) acts += Act(R.drawable.act_remove, "Remove") { removeItem(item, folder) }
-        acts += Act(R.drawable.act_edit, "Edit") { AppEdit(this, a) { AppEdit.askPhoto(this, REQ_PHOTO) }.also { editing = it }.show() }
+        acts += edit(a)
         if (mine) acts += Act(R.drawable.act_trash, "Uninstall") { uninstall(a) }
         showMenu(v, appMenuView(this, a, acts, keep = ::keepShortcut) { popup?.dismiss() }, dp(290))
         if (fresh) trackDrag(v, item, null, true)
     }
 
+    private fun edit(a: AppInfo) = Act(R.drawable.act_edit, "Edit") { AppEdit(this, a) { AppEdit.askPhoto(this, REQ_PHOTO) }.also { editing = it }.show() }
     private var editing: AppEdit? = null
 
     /** Android refuses to remove an app with device admin access and only says so afterwards, so say it first. */

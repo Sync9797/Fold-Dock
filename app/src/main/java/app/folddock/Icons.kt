@@ -180,8 +180,8 @@ class IconFactory(private val c: Context) {
         return b
     }
 
-    /** What the app would look like without a picked icon. */
-    fun original(a: AppInfo): Bitmap = c.getSystemService(android.content.pm.LauncherApps::class.java).getActivityList(a.pkg, a.user)
+    /** What the app or shortcut would look like without a picked icon. */
+    fun original(a: AppInfo): Bitmap = if (a.pin) Pins.original(c, a, this) else c.getSystemService(android.content.pm.LauncherApps::class.java).getActivityList(a.pkg, a.user)
         .firstOrNull { it.componentName == a.component }?.let { render(it) } ?: a.icon
 
     fun render(a: LauncherActivityInfo, chosen: String? = null): Bitmap {

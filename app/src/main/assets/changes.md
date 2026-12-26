@@ -1,3 +1,6 @@
+## 0.21
+- Shortcuts can have another icon or name. Hold one and tap Edit to pick an icon from an icon pack or a picture of your own
+
 ## 0.20
 - Other apps can now add shortcuts to the home screen, such as a website from your browser's Add to Home screen. They go on whichever screen you are using, cover or inner
 - Hold an app, then hold one of the shortcuts in its menu, to put that shortcut on the home screen

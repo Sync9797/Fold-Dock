@@ -34,6 +34,12 @@ object Own {
         Apps.reload(c)
     }
 
+    /** For something that is gone for good. */
+    fun forget(c: Context, key: String) {
+        icon(c, key)?.takeIf { it.startsWith("file:") }?.let { file(c, it.drop(5)).delete() }
+        Prefs.of(c).edit().remove("own_name_$key").remove("own_icon_$key").apply()
+    }
+
     /** Copies a picture in, cut square and small. */
     fun keep(c: Context, from: Uri): String? = runCatching {
         val b = ImageDecoder.decodeBitmap(ImageDecoder.createSource(c.contentResolver, from)) { d, info, _ ->
@@ -49,7 +55,7 @@ object Own {
     }.getOrNull()
 }
 
-/** Renames one app or gives it another icon. [onPhoto] asks for a picture, and [picked] gets the answer. */
+/** Renames one app or shortcut or gives it another icon. [onPhoto] asks for a picture, and [picked] gets the answer. */
 @SuppressLint("SetTextI18n")
 class AppEdit(private val a: Activity, private val app: AppInfo, private val onPhoto: () -> Unit) {
     private val pal = Palette(a)
@@ -75,7 +81,7 @@ class AppEdit(private val a: Activity, private val app: AppInfo, private val onP
             link("Icon from a picture") { onPhoto() }
             link("Original icon") { icon = null; face.setImageBitmap(IconFactory(a).original(app)) }
         }
-        AlertDialog.Builder(a).setTitle("Edit app").setView(box).setNegativeButton("Cancel", null)
+        AlertDialog.Builder(a).setTitle(if (app.pin) "Edit shortcut" else "Edit app").setView(box).setNegativeButton("Cancel", null)
             .setPositiveButton("Save") { _, _ ->
                 val n = name.text.toString().trim()
                 // Emptying the name brings the app's own one back.
