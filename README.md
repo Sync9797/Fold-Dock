@@ -54,7 +54,9 @@ pop-up window (drop in the middle).
 | `WidgetStack.kt` | Several widgets in one spot, swiped sideways |
 | `AppMenu.kt` | The menu for holding an app: shortcuts and actions |
 | `SettingsActivity.kt` | Settings categories, search, icon preview, page manager |
-| `Backup.kt` | Saves and restores settings and layouts as one JSON file |
+| `Backup.kt` | Saves and restores settings, layouts, widgets and own icons as one JSON file |
+| `Resize.kt` | The sliders shown under the home screen while it is resized |
+| `Glass.kt` | Samsung's own blur, where the phone has it |
 | `Updater.kt` | Finds new versions on GitHub and installs them. The only use of the internet |
 | `Smart.kt` | Calculator, Discover, Google and Samsung Finder launching |
 | `Icons.kt` | Icon shapes, icon packs, themed icons |

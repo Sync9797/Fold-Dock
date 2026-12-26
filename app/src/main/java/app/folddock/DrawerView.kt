@@ -96,7 +96,9 @@ class DrawerView(
 
     init {
         orientation = VERTICAL
-        val solid = if (overWallpaper) Prefs.drawerSolid(c) * 255 / 100 else if (Prefs.blur(c) > 0) 215 else 250
+        val solid = (if (overWallpaper) Prefs.drawerSolid(c) else Prefs.panelSolid(c)) * 255 / 100
+        // Where Android's own blur is off, as on Samsung phones.
+        if (!overWallpaper && Prefs.blur(c) == 0) Glass.put(this, Prefs.of(c).getInt("drawer_blur", 60) * 2, pal.surface and 0xFFFFFF or (0x33 shl 24), dp(28).toFloat())
         background = rounded(pal.surface and 0xFFFFFF or (solid shl 24), if (overWallpaper && dark) 0f else dp(28).toFloat())
         clipToOutline = true
         isClickable = true

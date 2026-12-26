@@ -18,7 +18,7 @@ import kotlin.math.hypot
 
 /**
  * Handles around one widget or folder. Drag an edge to resize; tapping elsewhere finishes.
- * Only the outline follows the finger. The widget takes its new size once, on release, because each size is drawn by its own app.
+ * The widget follows the finger too, and is stored once on release.
  * With [fine] there is also a grid behind it, corner handles, dragging to move, and a panel with exact steps.
  * Works in grid cells, so it means the same on any screen.
  */
@@ -28,6 +28,10 @@ class WidgetFrame(
     private val grid: () -> CellGrid?,
     /** The item changed size or place. The rectangle is where it was last seen. */
     private val onChange: (Item, RectF) -> Unit,
+    /** The item has this size for now, while its edge is dragged. */
+    private val onTry: (Item, RectF) -> Unit,
+    /** It was let go and goes back to where it was. The rectangle is where it was last seen. */
+    private val onBack: (Item, RectF) -> Unit,
     /** The widget itself, to slide along while it is moved. */
     private val view: (Item) -> View?,
     private val onRaise: (Item, Boolean) -> Unit,
@@ -130,7 +134,7 @@ class WidgetFrame(
         val old = item.rect(); val seen = ghost ?: old
         cells.setRect(item, r)
         // This may still move it, when there is no room.
-        if (item.rect() != old) onChange(item, if (held == MOVE) RectF(seen) else old)
+        if (item.rect() != old) onChange(item, RectF(seen)) else if (seen != old) onBack(item, RectF(seen))
         val to = item.rect()
         settling?.cancel()
         settling = android.animation.ValueAnimator.ofFloat(0f, 1f).apply {
@@ -281,7 +285,7 @@ class WidgetFrame(
                     r.offsetTo((from.left + dx).coerceIn(0f, cols - r.width()), (from.top + dy).coerceIn(0f, rows - r.height()))
                     // Moving needs no redraw, so the widget can come along.
                     view(item)?.apply { translationX = (r.left - from.left) * g.cellW; translationY = (r.top - from.top) * g.cellH }
-                }
+                } else onTry(item, r)
                 ghost = r
                 // A tick for each cell it would land on.
                 if (snap) snapped(r).let { if (it != last) { last = it; performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK) } }

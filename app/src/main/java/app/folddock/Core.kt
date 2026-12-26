@@ -99,6 +99,8 @@ object Prefs {
     fun blur(c: Context) = if (canBlur(c)) c.dp(of(c).getInt("drawer_blur", 60) * 0.6f) else 0
     /** Without blur the wallpaper is busier behind the names, so cover more of it. */
     fun drawerSolid(c: Context) = of(c).getInt("drawer_solid", if (blur(c) > 0) 45 else 75)
+    /** The same for the app list over other apps. Without any blur it has to be nearly solid to be readable. */
+    fun panelSolid(c: Context) = of(c).getInt("panel_solid", if (blur(c) > 0 || Glass.here(c) && of(c).getInt("drawer_blur", 60) > 0) 60 else 98)
     fun drawerDark(c: Context) = c.isDark || of(c).getString("drawer_tone", "dark") == "dark"
     /** Apps fill up from the bottom edge, within reach of a thumb. */
     fun thumb(c: Context) = of(c).getString("drawer_from", "bottom") == "bottom"

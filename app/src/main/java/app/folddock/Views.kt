@@ -100,6 +100,9 @@ class IconView(c: Context, private val maxIcon: Int, showLabel: Boolean, onWallp
 class CellGrid(c: Context, var cols: Int, var rows: Int) : ViewGroup(c) {
     private val hint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x669AA0A6 }
     private var hover: RectF? = null
+    /** An item being resized and the size it has under the finger, in cells. Nothing is stored until it is let go. */
+    var trial: Pair<Item, RectF>? = null; set(v) { if (v != field) { field = v; requestLayout() } }
+    private fun frameOf(i: Item) = trial?.takeIf { it.first === i }?.second ?: i.frame
     val cellW get() = width.toFloat() / cols
     val cellH get() = height.toFloat() / rows
 
@@ -130,7 +133,7 @@ class CellGrid(c: Context, var cols: Int, var rows: Int) : ViewGroup(c) {
         setMeasuredDimension(w, h)
         for (i in 0 until childCount) {
             val v = getChildAt(i); val it = v.tag as Item
-            val f = it.frame
+            val f = frameOf(it)
             v.measure(MeasureSpec.makeMeasureSpec(if (f != null) (w * f.width() / cols).toInt() else w * it.w / cols, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(if (f != null) (h * f.height() / rows).toInt() else h * it.h / rows, MeasureSpec.EXACTLY))
         }
@@ -139,7 +142,7 @@ class CellGrid(c: Context, var cols: Int, var rows: Int) : ViewGroup(c) {
     override fun onLayout(ch: Boolean, l: Int, t: Int, r: Int, b: Int) {
         for (i in 0 until childCount) {
             val v = getChildAt(i); val it = v.tag as Item
-            val x = ((it.frame?.left ?: it.x.toFloat()) * cellW).toInt(); val y = ((it.frame?.top ?: it.y.toFloat()) * cellH).toInt()
+            val x = ((frameOf(it)?.left ?: it.x.toFloat()) * cellW).toInt(); val y = ((frameOf(it)?.top ?: it.y.toFloat()) * cellH).toInt()
             v.layout(x, y, x + v.measuredWidth, y + v.measuredHeight)
         }
     }

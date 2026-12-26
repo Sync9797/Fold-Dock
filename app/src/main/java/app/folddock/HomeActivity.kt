@@ -108,7 +108,7 @@ class HomeActivity : Activity() {
         return (height / (height + more)).coerceIn(0.5f, 1f)
     }
     private fun fitted(v: View, i: Item): View = if (!wide || i.page < 0) v else
-        Keep.Box(this, v, keeps = false) { _, h -> shrink(h * resources.displayMetrics.density * layout.rows / i.rect().height()) }
+        Keep.Box(this, v, keeps = false) { _, h -> shrink(h * resources.displayMetrics.density * layout.rows / (trying?.trial?.takeIf { it.first === i }?.second ?: i.rect()).height()) }
 
     /** First home page on screen. With mirroring, a screenful holds two pages. */
     private val page get() = screenful * span
@@ -122,7 +122,10 @@ class HomeActivity : Activity() {
 
     /** Folding and unfolding. Handled here rather than by a restart, which phones may skip or put off. */
     override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); fitScreen() }
-    private fun fitScreen() { if (screenNow() != screenSeen) rebuild() }
+    private fun fitScreen() {
+        // The other screen has sizes of its own.
+        if (isInner != innerSeen && resize != null) endResize() else if (screenNow() != screenSeen) rebuild()
+    }
 
     private fun prefsNow() = Prefs.of(this).all.filterKeys { !it.startsWith("n_") && !it.startsWith("layout_") && !it.startsWith("cat_") && !it.startsWith("own_") && it != "widget_snap" && !it.startsWith("home_") }.toSortedMap().toString()
 
@@ -139,6 +142,7 @@ class HomeActivity : Activity() {
         Apps.observe(onApps)
         appsChanged()
         pager.scrollToPosition(layout.home / span)
+        if (b == null && intent.getBooleanExtra("resize", false)) root.post { openResize() }
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { back() }
     }
 
@@ -147,7 +151,7 @@ class HomeActivity : Activity() {
         super.onStart(); Widgets.listen(this, this)
         Prefs.of(this).registerOnSharedPreferenceChangeListener(onPrefs)
     }
-    override fun onStop() { super.onStop(); Widgets.leave(this, this); closeDrawer(false); closeEdit()
+    override fun onStop() { super.onStop(); endResize(); Widgets.leave(this, this); closeDrawer(false); closeEdit()
         Prefs.of(this).unregisterOnSharedPreferenceChangeListener(onPrefs); main.removeCallbacks(sync) }
     override fun onResume() {
         super.onResume()
@@ -187,8 +191,45 @@ class HomeActivity : Activity() {
 
     override fun onNewIntent(i: Intent) {
         super.onNewIntent(i)
+        if (i.getBooleanExtra("resize", false)) { root.post { openResize() }; return }
+        if (resize != null) { endResize(); return }
         if (picker?.isShowing == true) { picker?.cancel(); return }
         if (popup != null || frame != null || edit != null || folderPanel != null || drawerOpen) { drawer.select(null); drawer.closeFolder(); back() } else pager.smoothScrollToPosition(layout.home / span)
+    }
+
+    // ---- Resizing the home screen, from the settings ------------------------------------------------
+
+    private var resize: Resize? = null
+    private var resizeRoom = 0
+    private val again = Runnable { if (resize != null) rebuild() }
+
+    private fun openResize() {
+        if (resize != null) return
+        if (edit != null) closeEdit()
+        closeFolder(); closeFrame(); popup?.dismiss(); if (drawerOpen) closeDrawer(false)
+        resize = Resize(this, onChange = { onlySpace ->
+            if (onlySpace) { space(); pager.children().forEach { it.setPadding(side, above, side, 0) } }
+            // Icons are drawn anew for their size, so not at every step.
+            else { main.removeCallbacks(again); main.postDelayed(again, 120) }
+        }, onHeight = { resizeRoom = it; aside() }, onDone = {
+            endResize(); startActivity(Intent(this, SettingsActivity::class.java).putExtra("page", "home").putExtra("resized", true))
+        }).also { it.show() }
+    }
+    private fun endResize() {
+        val r = resize ?: return
+        resize = null; r.drop(); main.removeCallbacks(again); rebuild()
+    }
+    private fun ViewGroup.children() = (0 until childCount).map { getChildAt(it) }
+    /** The empty space at the bottom; the pages have their own at the sides and top. */
+    private fun space() = column.setPadding(insets.left, insets.top + dp(8), insets.right, insets.bottom + dp(Prefs.edge(this, "bottom")))
+
+    /** Draws the home screen smaller above the sliders, with a line where the screen's edges are, so nothing is hidden. */
+    private fun aside() {
+        if (resize == null || root.height == 0) return
+        val k = ((root.height - resizeRoom - insets.top - dp(8)) / root.height.toFloat()).coerceIn(0.4f, 1f)
+        column.pivotX = root.width / 2f; column.pivotY = 0f
+        column.scaleX = k; column.scaleY = k; column.translationY = insets.top.toFloat()
+        column.background = android.graphics.drawable.GradientDrawable().apply { cornerRadius = dp(30).toFloat(); setStroke(dp(2), 0x99FFFFFF.toInt()) }
     }
 
     private var layoutSeen: String? = null
@@ -316,12 +357,11 @@ class HomeActivity : Activity() {
         root.addView(leave, FrameLayout.LayoutParams(dp(180), dp(48), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         root.setOnApplyWindowInsetsListener { _, wi ->
             val i = wi.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            column.setPadding(i.left, i.top + dp(8), i.right, i.bottom + dp(Prefs.edge(this, "bottom")))
-            insets = i; edit?.setPadding(i.left, i.top, i.right, i.bottom)
+            insets = i; space(); edit?.setPadding(i.left, i.top, i.right, i.bottom)
             for (v in listOf(remove, leave)) (v.layoutParams as FrameLayout.LayoutParams).topMargin = i.top + dp(8)
             if (Prefs.drawerDark(this)) drawer.topInset = i.top else (drawer.layoutParams as FrameLayout.LayoutParams).topMargin = i.top
             drawer.bottomInset(i.bottom)
-            root.requestLayout()
+            root.requestLayout(); if (resize != null) root.post { aside() }
             WindowInsets.CONSUMED
         }
         root.viewTreeObserver.addOnPreDrawListener { blur(); true }
@@ -674,10 +714,15 @@ class HomeActivity : Activity() {
 
     private var frame: WidgetFrame? = null
 
+    /** The page where something is being resized. */
+    private var trying: CellGrid? = null
+    private fun endTry() { trying?.trial = null; trying = null }
+
     private fun openFrame(i: Item, fine: Boolean = false) {
         closeFrame()
         var before = i.rect()
         frame = WidgetFrame(this, i, layout, fine, { gridAt(i.page) }, onChange = { it, old ->
+            endTry()
             // Widgets may lie over things, and so may a folder placed by hand. One only resized would hide the apps under it, so those move aside.
             val aside = if (it.type == Item.FOLDER && !fine) layout.makeRoom(it) else emptyList()
             if (aside == null) {
@@ -692,6 +737,13 @@ class HomeActivity : Activity() {
                 g.requestLayout()
                 g.post { sizes(g); glide(g, it, old); aside?.forEach { (o, from) -> glide(g, o, from) } }
             }
+        }, onTry = { it, r ->
+            gridAt(it.page)?.let { g ->
+                // It may still be easing into its last place.
+                if (g.trial == null) cellView(g, it)?.apply { animate().cancel(); scaleX = 1f; scaleY = 1f; translationX = 0f; translationY = 0f }
+                trying = g; g.trial = it to r
+            }
+        }, onBack = { it, old -> endTry(); gridAt(it.page)?.let { g -> g.post { sizes(g); glide(g, it, old) } }
         }, view = { it -> gridAt(it.page)?.let { g -> cellView(g, it) }        }, onRaise = { it, up ->
             layout.raise(it, up); layout.save(); layoutSeen = layout.stored
             gridAt(i.page)?.let { fill(it, i.page) }
@@ -719,9 +771,9 @@ class HomeActivity : Activity() {
             .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
     }
 
-    private fun closeFrame() { frame?.let { root.removeView(it) }; frame = null }
+    private fun closeFrame() { endTry(); frame?.let { root.removeView(it) }; frame = null }
 
-    /** Tells widgets how big they are now. Left until the finger lifts, because each one redraws in its own app. */
+    /** Tells widgets how big they are now. */
     private fun sizes(v: View) {
         if (v is WidgetView) v.tellSize() else if (v is ViewGroup) for (k in 0 until v.childCount) sizes(v.getChildAt(k))
     }
@@ -1078,7 +1130,13 @@ class HomeActivity : Activity() {
         val whole: View get() = parent as? Keep.Box ?: this
         val kept get() = (parent as? Keep.Box)?.keeps == true
         private var lastSize: SizeF? = null
+        private var telling = false
+        /** Each size wakes the widget's app, so while it is being resized only a few a second are told. */
+        private val tell = Runnable { telling = false; tellNow() }
         fun tellSize() {
+            if (trying == null && resize == null) tellNow() else if (!telling) { telling = true; postDelayed(tell, 200) }
+        }
+        private fun tellNow() {
             val d = resources.displayMetrics.density
             val s = SizeF(width / d, height / d)
             if (lastSize != s && s.width > 0) { lastSize = s; WidgetSize.tell(context, appWidgetId, s.width, s.height, kept) }

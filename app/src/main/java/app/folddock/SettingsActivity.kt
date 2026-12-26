@@ -126,6 +126,8 @@ class SettingsActivity : Activity() {
 
     override fun onResume() {
         super.onResume(); fill()
+        // Back from resizing, to where it was started.
+        if (at == "home" && intent.getBooleanExtra("resized", false)) { intent.removeExtra("resized"); scroll.postDelayed({ sizeCard?.let { scroll.scrollTo(0, it.top - dp(48)) } }, 60) }
         // Only where it shows, so a search or a half-typed name isn't wiped.
         Updater.onChange = { if (at == "updates") fill() else if (at.isEmpty() && Updater.ready != null && !told) { told = true; fill() } }
         Updater.maybeCheck(this)
@@ -260,6 +262,7 @@ class SettingsActivity : Activity() {
         }
     }
 
+    private var sizeCard: View? = null
     private fun homePage() {
         head("Layout")
         toggle("Cover screen mirroring", "mirror", false, "Both screens share one layout, and unfolding shows two pages " +
@@ -272,16 +275,12 @@ class SettingsActivity : Activity() {
             stepper("Rows", "rows_$s", Prefs.defRows(s), 3..12, 1)
             stepper("Dock and taskbar apps", "dock_$s", if (s == "inner") 7 else 5, 3..9, 1)
         }
-        head("Size")
-        for (s in if (isInner) listOf("inner", "cover") else listOf("cover", "inner"))
-            slider(if (s == "inner") "Inner screen" else "Cover screen", "scale_$s", Prefs.defScale(s), 70, 100, 5, done = { if ((s == "inner") == isInner) box.post { fill() } })
-        row("What this changes", "Widgets, folders, icons and the dock on the home screen. Smaller leaves more space around them", null)
-        head(if (isInner) "Empty space, inner screen" else "Empty space, cover screen")
-        for ((at, name, most) in listOf(Triple("side", "Sides", if (isInner) 160 else 80), Triple("top", "Top", 200), Triple("bottom", "Bottom", 120)))
-            slider(name, Prefs.edgeKey(this, at), Prefs.usualEdge(this, at), 0, most, 2, " dp")
-        row("Back to the usual space", "Follows the size above. The ${if (isInner) "cover" else "inner"} screen has its own space, set from here while you're using it", null).setOnClickListener {
-            Prefs.of(this).edit().apply { for (at in listOf("side", "top", "bottom")) remove(Prefs.edgeKey(this@SettingsActivity, at)) }.apply(); box.post { fill() }
+        head("Size and empty space")
+        sizeCard = card
+        link("Resize the home screen", "Its size, its icons, and the empty space at the sides, top and bottom, with the home screen in view", R.drawable.act_fine) {
+            startActivity(Intent(this, HomeActivity::class.java).putExtra("resize", true)); finish()
         }
+        row("Each screen has its own", "This changes the ${if (isInner) "inner" else "cover"} screen. ${if (isInner) "Fold" else "Unfold"} the phone to change the other. Only the icon size is shared", null)
         head("Show")
         toggle("App names", "labels", true)
         toggle("Hide the status bar", "hide_status", false, "On the home screen only. Swipe down from the top to see it")
@@ -526,11 +525,12 @@ class SettingsActivity : Activity() {
         newCard()
         choice("Day and night", "theme", "auto", linkedMapOf("auto" to "Follow phone", "light" to "Always light", "dark" to "Always dark")) { recreate() }
         slider("Taskbar solidness", "bar_solid", 90, 20, 100, 5)
+        slider("Solidness of its app list", "panel_solid", Prefs.panelSolid(this), 0, 100, 5)
         head("App drawer")
         choice("Colour", "drawer_tone", "dark", linkedMapOf("dark" to "Dark", "auto" to "Same as day and night"))
         slider("Background blur", "drawer_blur", 60, 0, 100, 5)
         slider("Background solidness", "drawer_solid", Prefs.drawerSolid(this), 0, 100, 5)
-        if (!getSystemService(android.view.WindowManager::class.java).isCrossWindowBlurEnabled)
+        if (!getSystemService(android.view.WindowManager::class.java).isCrossWindowBlurEnabled && !Glass.here(this))
             row("Blur is off on this phone right now", "Power saving, or Android's own blur setting, can turn it off", null)
     }
 
