@@ -81,7 +81,10 @@ class HomeActivity : Activity() {
     private var pendingStack = 0
     /** The next widget picked goes on the dock's second page. */
     private var pendingBar = false
-    private val onApps: () -> Unit = { appsChanged() }
+    /** On screen, or behind something see-through. Changes at other times wait, so nothing is drawn for no one. */
+    private var started = false
+    private var stale = false
+    private val onApps: () -> Unit = { if (Apps.dotsOnly) Unit else if (started) appsChanged() else stale = true }
 
     private var span = 1
     private var splitWith: AppInfo? = null
@@ -152,9 +155,11 @@ class HomeActivity : Activity() {
     override fun onSaveInstanceState(o: Bundle) { super.onSaveInstanceState(o); o.putInt("w", pendingWidget); o.putInt("ws", pendingStack); o.putBoolean("wb", pendingBar) }
     override fun onStart() {
         super.onStart(); Widgets.listen(this, this)
+        started = true; if (stale) appsChanged()
+        Apps.icons.toList().forEach { it.redot(); if (it.dot) it.invalidate() }
         Prefs.of(this).registerOnSharedPreferenceChangeListener(onPrefs)
     }
-    override fun onStop() { super.onStop(); forget(); AutoBackup.maybe(this); endResize(); Widgets.leave(this, this); closeDrawer(false); closeEdit()
+    override fun onStop() { super.onStop(); started = false; forget(); AutoBackup.maybe(this); endResize(); Widgets.leave(this, this); closeDrawer(false); closeEdit()
         Prefs.of(this).unregisterOnSharedPreferenceChangeListener(onPrefs); main.removeCallbacks(sync) }
     override fun onResume() {
         super.onResume()
@@ -251,6 +256,7 @@ class HomeActivity : Activity() {
 
     private fun appsChanged() {
         if (!Apps.loaded) return
+        stale = false
         // A restored backup or the taskbar may have changed it since. What is here would otherwise be saved over that.
         if (layoutSeen != null && dragFrom == null && layout.stored.let { it != null && it != layoutSeen }) { forget(); layout = Layout(this) }
         if (layout.isNew) layout.seed()
@@ -529,17 +535,17 @@ class HomeActivity : Activity() {
         else -> if (i.enlarged && !inDock) folderTile(i) else IconView(this, if (inDock) minOf(if (Prefs.dockLook(this) == "bar") dp(50) else dp(56 * Prefs.iconScale(this) * Prefs.homeScale(this)).coerceAtMost(dp(60)), dock.layoutParams.width / dock.cols - dp(6)) else dp(Prefs.homeIcon(this)), !inDock && Prefs.labels(this), true).apply {
             setPadding(dp(3), 0, dp(3), 0)
             if (i.type == Item.PAIR) {
-                bind(Pairs.name(i), Pairs.icon(context, i, !inDock || Prefs.dockLook(context) != "bar"), i.apps.any { Apps[it]?.dot == true })
+                bind(Pairs.name(i), Pairs.icon(context, i, !inDock || Prefs.dockLook(context) != "bar"), i.apps.mapNotNull { Apps[it] })
                 setOnClickListener { Pairs.open(this@HomeActivity, i) }
                 pressable(this, i, null) { itemMenu(this, i) }
             } else if (i.type == Item.FOLDER) {
-                bind(i.title.ifEmpty { "Folder" }, folderBitmap(context, i.apps, !inDock || Prefs.dockLook(context) != "bar"), i.apps.any { Apps[it]?.dot == true })
+                bind(i.title.ifEmpty { "Folder" }, folderBitmap(context, i.apps, !inDock || Prefs.dockLook(context) != "bar"), i.apps.mapNotNull { Apps[it] })
                 setOnClickListener { openFolder(i) }
                 pressable(this, i, null) { itemMenu(this, i) }
             } else {
                 val a = Apps[i.key]
                 if (a != null) {
-                    bind(a.label, a.icon, a.dot, Apps.counts[a.dotKey] ?: 0)
+                    bind(a.label, a.icon, listOf(a), true)
                     setOnClickListener { Apps.launch(this@HomeActivity, a, this) }
                     pressable(this, i, null) { appMenu(this, a, i, null, fresh = false) }
                 }
@@ -1229,7 +1235,7 @@ class HomeActivity : Activity() {
         val grid = SortGrid(this, cols)
         f.apps.mapNotNull { Apps[it] }.forEach { a ->
             val v = IconView(this, dp(56), true, false)
-            v.bind(a.label, a.icon, a.dot, Apps.counts[a.dotKey] ?: 0)
+            v.bind(a.label, a.icon, listOf(a), true)
             v.setOnClickListener { Apps.launch(this, a, v); closeFolder() }
             val item = Pairs.loose(a.key)
             pressable(v, item, f) { if (item.type == Item.PAIR) pairMenu(v, item, f) else appMenu(v, a, item, f, fresh = false) }

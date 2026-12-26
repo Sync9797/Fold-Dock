@@ -58,7 +58,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
     private var current: String? = null
     private var front: String? = null
     private val recent = ArrayDeque<String>()
-    private val onApps: () -> Unit = { if (bar != null) { hideBar(); showBar() } }
+    private val onApps: () -> Unit = { if (bar != null && !Apps.dotsOnly) { hideBar(); showBar() } }
 
     override fun onServiceConnected() {
         instance = this
@@ -84,7 +84,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
     /** Keeps the strip off the lock screen, where it would block the swipe to unlock. */
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
-            if (i?.action == Intent.ACTION_SCREEN_OFF && ::wm.isInitialized) { hidePanel(); hideBar(); slid(); dropStrip() } else homeChanged()
+            if (i?.action == Intent.ACTION_SCREEN_OFF && ::wm.isInitialized) { hidePanel(); hideBar(); slid(); dropStrip(); main.removeCallbacks(keyboardCheck) } else homeChanged()
         }
     }
     private val locked get() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
@@ -174,7 +174,8 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         override fun run() {
             val now = wm.maximumWindowMetrics.windowInsets.isVisible(WindowInsets.Type.ime())
             if (now != typing) { typing = now; if (now) hideBar(); resizeStrip() }
-            if (now) main.postDelayed(this, 400)
+            // One at a time: opening the keyboard asks twice.
+            if (now) { main.removeCallbacks(this); main.postDelayed(this, 400) }
         }
     }
     private fun watchKeyboard() {
@@ -452,7 +453,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
     }
 
     private fun appIcon(a: AppInfo) = IconView(ctx, ctx.dp(if (ctx.isInner) 48 else 42), false, false).apply {
-        bind(a.label, a.icon, a.dot, Apps.counts[a.dotKey] ?: 0)
+        bind(a.label, a.icon, listOf(a), true)
         setOnClickListener { open(a, this) }
         setOnLongClickListener { appMenu(a); dragOut(this, a) { bar }; true }
     }

@@ -268,7 +268,7 @@ object Panes {
     fun ready(c: Context) = needs.all { c.checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED }
 
     /** The command takes package names and crashes on a bad one, so only apps that open the usual way will do. */
-    fun can(c: Context, l: List<AppInfo>) = samsung && ready(c) && l.size == 3 && l.distinctBy { it.pkg }.size == 3 &&
+    fun can(c: Context, l: List<AppInfo>) = samsung && ready(c) && l.size in 2..3 && l.distinctBy { it.pkg }.size == l.size &&
         l.all { it.user == android.os.Process.myUserHandle() && it.pkg.matches(Regex("[A-Za-z0-9_.]+")) && c.packageManager.getLaunchIntentForPackage(it.pkg)?.component == it.component }
 
     /** Opens the first three of [l] in panes, and a fourth over them. */
@@ -281,29 +281,76 @@ object Panes {
             // The second name is the one that lands on the left.
             val done = when (way) {
                 "three" -> tell("startIntents", b, a, d, "0", "true")
-                "left" -> two(a, b) { tell("startIntentToCell", d, "${RIGHT + BOTTOM}") }
-                else -> two(a, d) { tell("startIntentToCell", b, "${LEFT + BOTTOM}") }
+                "left" -> two(a, b) { third(d, RIGHT + BOTTOM) }
+                else -> two(a, d) { third(b, LEFT + BOTTOM) }
             }
             main.postDelayed({
                 busy = false
                 // Null means it may still have worked, so opening everything again would only get in the way.
-                if (done == false) Apps.launchSplit(c, l[0], l[1], SplitActivity.RIGHT, l.drop(2))
+                if (done == false) Apps.stones(c, l[0], l[1], SplitActivity.RIGHT, l.drop(2), true)
                 else l.getOrNull(3)?.let { Apps.popup(app, it, Pairs.bounds(app, Pairs.places(way, 4, true)[3])) }
             }, if (done == false) 0 else 900)
         }
     }
 
-    /** Splits [left] and [right], waits for both to be there, then runs [next]. */
+    /**
+     * Opens [left] and [right] side by side, straight from what is on screen. [other] runs instead if the phone wouldn't,
+     * and [then] once they are there.
+     */
+    fun split(left: AppInfo, right: AppInfo, then: () -> Unit, other: () -> Unit) {
+        if (busy) return
+        busy = true
+        kotlin.concurrent.thread {
+            val done = two(left.pkg, right.pkg) { true }
+            android.util.Log.d("FoldDock", "panes split done=$done")
+            main.post { busy = false; if (done == false) other() else then() }
+        }
+    }
+
+    /** Splits [left] and [right], waits for both to be there, then runs [next]. False when they never came, null when there is no telling. */
     private fun two(left: String, right: String, next: () -> Boolean?): Boolean? {
         if (tell("startIntents", right, left, "0") != true) return false
+        var seen = false
         repeat(20) {
             Thread.sleep(200)
-            val now = dumpsys("activity", "containers") ?: return null
-            if (listOf(left, right).all { p -> now.lineSequence().firstOrNull { "ActivityRecord{" in it && " $p/" in it }?.contains("mode=multi-window", true) == true }) {
-                Thread.sleep(500); return next() ?: true
-            }
+            val now = shown() ?: return null
+            if (now.size >= 2) seen = true
+            if (now.any { it == left } && now.any { it == right }) { Thread.sleep(500); return next() ?: true }
         }
-        return null
+        // Two panes with something else in them, such as a sign-in page, will do. Opening it all again would only get in the way.
+        return if (seen) next() else false
+    }
+
+    /** Adds [pkg] in the corner [at]. One UI drops this without a word while it is still busy with the other two, so look, and ask again. */
+    private fun third(pkg: String, at: Int): Boolean? {
+        for (n in 0 until 4) {
+            val said = tell("startIntentToCell", pkg, "$at")
+            if (said != true) return said
+            for (t in 0 until 5) {
+                Thread.sleep(300)
+                val now = shown() ?: return true
+                // Gone home meanwhile: leave it.
+                if (now.size > 2 || now.isEmpty() || now.any { it == pkg }) return true
+            }
+            android.util.Log.d("FoldDock", "panes third missing, try $n")
+        }
+        return true
+    }
+
+    /**
+     * What the panes on screen are showing. Not the list of open apps, where those from a split that was
+     * left earlier still count as split. Null when the phone won't say.
+     */
+    private fun shown(): List<String>? {
+        val out = dumpsys("activity", "activities") ?: return null
+        if ("* Task{" !in out || " visible=" !in out) return null
+        val l = ArrayList<String>(); var pane = false
+        for (line in out.lineSequence()) {
+            if ("* Task{" in line) pane = "type=standard" in line && " visible=true" in line && line.contains("mode=multi-window", true)
+            // Its front screen comes first.
+            else if (pane && "* Hist " in line) { Regex("ActivityRecord\\{\\S+ u\\d+ (\\S+)/").find(line)?.let { l += it.groupValues[1] }; pane = false }
+        }
+        return l
     }
 
     /** False when the phone doesn't know the command, null when it never answered. */

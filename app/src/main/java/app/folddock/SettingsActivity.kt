@@ -55,7 +55,7 @@ class SettingsActivity : Activity() {
     private var at = ""
     private var unlocked = false
     private val onBack = OnBackInvokedCallback { if (at == "") sheet.close() else open(parent(at)) }
-    private val onApps: () -> Unit = { if (at == "sections" || at.startsWith("section:") || at == "hidden") fill() else if (at == "icons") preview() else if (at == "barapps") fill() }
+    private val onApps: () -> Unit = { if (Apps.dotsOnly) Unit else if (at == "sections" || at.startsWith("section:") || at == "hidden") fill() else if (at == "icons") preview() else if (at == "barapps") fill() }
 
     private val pages = listOf(
         Page("home", "Home screen", "Grid, dock, widget stacks, mirroring, lock layout", R.drawable.set_home, ::homePage),
@@ -477,7 +477,7 @@ class SettingsActivity : Activity() {
         val size = (dp(58) * scale / 100f).toInt()
         val labels = Prefs.labels(this)
         val row = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        fun add(name: String, b: android.graphics.Bitmap) = row.addView(IconView(this, size, labels, true).apply { bind(name, b, false) },
+        fun add(name: String, b: android.graphics.Bitmap) = row.addView(IconView(this, size, labels, true).apply { bind(name, b) },
             LinearLayout.LayoutParams(0, dp(112), 1f))
         apps.take(3).forEach { add(it.label, it.icon) }
         if (apps.size > 3) add("Folder", folderBitmap(this, apps.drop(3).map { it.key }))

@@ -77,7 +77,7 @@
             android:resizeableActivity="true"
             android:taskAffinity="app.folddock.split"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|uiMode|keyboard|keyboardHidden|navigation|colorMode|fontScale|locale|layoutDirection"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+            android:theme="@style/Split" />
         <!-- How Shizuku hands over its connection. Only the system and Shizuku can reach it. -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"

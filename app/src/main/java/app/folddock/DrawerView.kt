@@ -92,7 +92,15 @@ class DrawerView(
     var grid: SortGrid? = null; private set
     private var opened: DrawerFolder? = null
     private val adapter: RecyclerView.Adapter<RecyclerView.ViewHolder> = if (paged) PagesAdapter() else AppsAdapter()
-    private val observer: () -> Unit = { refresh() }
+    /** Something changed while this was out of sight. Drawing it then would be wasted work. */
+    private var stale = false
+    private val observer: () -> Unit = {
+        if (windowVisibility != VISIBLE) stale = true
+        else if (Apps.dotsOnly) tabs(search.text.toString().trim())
+        else refresh()
+    }
+    override fun onWindowVisibilityChanged(v: Int) { super.onWindowVisibilityChanged(v); if (v == VISIBLE && stale) refresh() }
+    private fun tabs(q: String) = drawTabs(q.isEmpty() && !searching && Prefs.of(context).getBoolean("categories", true))
 
     init {
         orientation = VERTICAL
@@ -362,7 +370,7 @@ class DrawerView(
             val at = if (scrolls) n / shelfRows else n % cols + if (thumb) (cols - (show.size - line * cols)).coerceAtLeast(0) else 0
             val apps = inside(f)
             row.addView(icon().apply {
-                bind(f.name, folderBitmap(context, apps.map { it.key }), apps.any { it.dot })
+                bind(f.name, folderBitmap(context, apps.map { it.key }), apps)
                 contentDescription = "${f.name} folder"; tag = f
                 setOnClickListener {
                     val l = this@DrawerView.picked?.mapNotNull { Apps[it] }
@@ -499,7 +507,7 @@ class DrawerView(
         val grid = SortGrid(context, across)
         apps.forEach { a ->
             val v = icon()
-            v.bind(a.label, a.icon, a.dot, Apps.counts[a.dotKey] ?: 0)
+            v.bind(a.label, a.icon, listOf(a), true)
             v.setOnClickListener { onLaunch(a, v); closeFolder() }
             v.setOnLongClickListener { onLong(a, v); true }
             grid.add(a.key, v)
@@ -603,6 +611,7 @@ class DrawerView(
     }
 
     fun refresh() {
+        stale = false
         val q = search.text.toString().trim()
         sections = Sections.list(context).filter { it.on }
         sectionIds = sections.map { it.id }.toSet()
@@ -612,7 +621,7 @@ class DrawerView(
         name.visibility = if (searching) GONE else VISIBLE
         if (thumb) search.visibility = if (searching) VISIBLE else GONE
         folders = DrawerFolders.list(context)
-        drawTabs(q.isEmpty() && !searching && Prefs.of(context).getBoolean("categories", true))
+        tabs(q)
         // Each folder is in one section, and its apps are only in the folder.
         val here = folders.filter { f -> inside(f).isNotEmpty() && (tab == null || home(f) == tab) }
         drawShelf(if (q.isNotEmpty() || searching || filling != null) emptyList() else here)
@@ -815,7 +824,7 @@ class DrawerView(
     }
 
     private fun bind(v: IconView, a: AppInfo) {
-        v.bind(a.label, a.icon, a.dot, Apps.counts[a.dotKey] ?: 0)
+        v.bind(a.label, a.icon, listOf(a), true)
         v.picked = picked?.contains(a.key); v.app = a.key; if (v === target) unmark()
         v.setOnClickListener { if (picked != null) tick(a) else onLaunch(a, v) }
         v.setOnLongClickListener { if (picked != null) tick(a) else onLong(a, v); true }

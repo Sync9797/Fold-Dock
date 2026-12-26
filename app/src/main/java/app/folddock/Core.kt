@@ -168,23 +168,30 @@ object Apps {
     fun dotKey(pkg: String, user: UserHandle) = if (user == Process.myUserHandle()) pkg else "$pkg@${user.hashCode()}"
     /** Notifications per package, when the dots show numbers. */
     var counts: Map<String, Int> = emptyMap(); private set
-    fun setDots(m: Map<String, Int>, numbers: Boolean) { val n = if (numbers) m else emptyMap(); val d = m.keys.toSet(); if (d != dotted || n != counts) { dotted = d; counts = n; listeners.toList().forEach { it() } } }
+    fun setDots(m: Map<String, Int>, numbers: Boolean) { val n = if (numbers) m else emptyMap(); val d = m.keys.toSet(); if (d != dotted || n != counts) {
+        dotted = d; counts = n; icons.toList().forEach { it.redot() }
+        dotsOnly = true; try { listeners.toList().forEach { it() } } finally { dotsOnly = false }
+    } }
+    /** True while listeners hear that only dots changed. Icons have changed theirs by then. */
+    var dotsOnly = false; private set
+    /** Every icon in use, for its dot. Those no longer used drop out by themselves. */
+    val icons: MutableSet<IconView> = java.util.Collections.newSetFromMap(java.util.WeakHashMap())
 
     fun start(c: Context) {
         val ctx = c.applicationContext; this.ctx = ctx
         if (started) { if (look(ctx) != drawnLook) reload(ctx); return }
         started = true
         ctx.getSystemService(LauncherApps::class.java).registerCallback(object : LauncherApps.Callback() {
-            override fun onPackageRemoved(p: String, u: UserHandle) = reload(ctx)
+            override fun onPackageRemoved(p: String, u: UserHandle) = later(ctx, p)
             override fun onPackageAdded(p: String, u: UserHandle) {
                 // Remembered until the home screen next draws, in case it isn't running.
                 if (Prefs.of(ctx).getBoolean("add_new", false)) Prefs.of(ctx).edit()
                     .putStringSet("n_new", Prefs.of(ctx).getStringSet("n_new", emptySet())!! + p).apply()
-                reload(ctx)
+                later(ctx, p)
             }
-            override fun onPackageChanged(p: String, u: UserHandle) = reload(ctx)
-            override fun onPackagesAvailable(p: Array<out String>, u: UserHandle, r: Boolean) = reload(ctx)
-            override fun onPackagesUnavailable(p: Array<out String>, u: UserHandle, r: Boolean) = reload(ctx)
+            override fun onPackageChanged(p: String, u: UserHandle) = later(ctx, p)
+            override fun onPackagesAvailable(p: Array<out String>, u: UserHandle, r: Boolean) = later(ctx, *p)
+            override fun onPackagesUnavailable(p: Array<out String>, u: UserHandle, r: Boolean) = later(ctx, *p)
         }, main)
         reload(ctx)
     }
@@ -194,25 +201,39 @@ object Apps {
         Prefs.reshapePack(c), Prefs.matchIcons(c), Palette(c).iconBg, java.time.LocalDate.now()).toString()
     private var drawnLook = ""
 
-    fun reload(c: Context) {
+    private val changed = HashSet<String>()
+    private val catchUp = Runnable { val c = ctx ?: return@Runnable; val l = changed.toSet(); changed.clear(); reload(c, l) }
+    /** Apps often change several at a time, so wait a moment and take them together. */
+    private fun later(c: Context, vararg p: String) { ctx = c; changed += p; main.removeCallbacks(catchUp); main.postDelayed(catchUp, 400) }
+
+    /** What the worker made last, and for which look. Only the worker uses these. */
+    private var made: List<AppInfo> = emptyList()
+    private var madeLook = ""
+
+    /** Draws every icon again, or with [only], just those apps' and keeps the rest. */
+    fun reload(c: Context, only: Set<String>? = null) {
         val ctx = c.applicationContext
-        drawnLook = look(ctx)
+        val look = look(ctx); drawnLook = look
         worker.execute {
+            val part = only != null && look == madeLook && Prefs.pack(ctx) !in only && IconPack.installed(ctx).keys.none { it in only }
+            val keep = if (part) made.filter { it.pkg !in only!! }.associateBy { it.key } else emptyMap()
             val la = ctx.getSystemService(LauncherApps::class.java)
             val um = ctx.getSystemService(UserManager::class.java)
-            val icons = IconFactory(ctx)
-            val cats = Sections.Sorter(ctx)
+            val icons by lazy { IconFactory(ctx) }
+            val cats by lazy { Sections.Sorter(ctx) }
             val list = la.profiles.flatMap { user ->
                 val serial = um.getSerialNumberForUser(user)
                 runCatching { la.getActivityList(null, user) }.getOrDefault(emptyList()).mapNotNull { a ->
                     runCatching {
                         val key = "${a.componentName.flattenToString()}#$serial"
-                        AppInfo(a.componentName, user, key,
+                        keep[key] ?: AppInfo(a.componentName, user, key,
                             Own.name(ctx, key) ?: a.label.toString(), icons.render(a, Own.icon(ctx, key)), cats.sort(a.applicationInfo, a.label.toString()), a.firstInstallTime)
                     }.getOrNull()
                 }
             }.sortedBy { it.label.lowercase() }
-            main.post {
+            val same = part && list == made
+            made = list; madeLook = look
+            if (!same) main.post {
                 all = list; byKey = list.associateBy { it.key }; pairs.clear(); loaded = true
                 listeners.toList().forEach { it() }
             }
@@ -261,10 +282,21 @@ object Apps {
     /** Opens two apps in split screen, [first] on the left or top. [side] is where the second goes, one of [SplitActivity]'s, or 0 for the phone's choice. [over] float on top. */
     fun launchSplit(c: Context, first: AppInfo, second: AppInfo, side: Int = 0, over: List<AppInfo> = emptyList()) {
         if (first.key == second.key) { launch(c, second); return }
+        // One UI's own way in, where it has been set up. It only splits left and right, so the rest go the long way.
+        if (c.isInner && side != SplitActivity.BOTTOM && Panes.can(c, listOf(first, second))) {
+            val app = c.applicationContext
+            Panes.split(first, second, then = {
+                if (over.isNotEmpty()) launchPopups(app, over, Pairs.places("", over.size + 2, true).drop(2))
+            }) { stones(app, first, second, side, over, true) }
+        } else stones(c, first, second, side, over, c.isInner)
+    }
+
+    /** Into split screen with help from [SplitActivity]. */
+    fun stones(c: Context, first: AppInfo, second: AppInfo, side: Int, over: List<AppInfo>, inner: Boolean) {
         c.startActivity(Intent(c, SplitActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
             .putExtra(SplitActivity.CURRENT, first.key).putExtra(SplitActivity.BESIDE, second.key).putExtra(SplitActivity.SIDE, side)
-            .putExtra(SplitActivity.INNER, c.isInner).putExtra(SplitActivity.OVER, over.map { it.key }.toTypedArray()))
+            .putExtra(SplitActivity.INNER, inner).putExtra(SplitActivity.OVER, over.map { it.key }.toTypedArray()))
     }
 
     fun hidden(c: Context): Set<String> = Prefs.of(c).getStringSet("hidden", emptySet())!!

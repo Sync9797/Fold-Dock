@@ -1,5 +1,6 @@
-- Fixed: the voice and camera buttons on the Google search bar did nothing on some phones. Voice now opens Google's own voice search, whichever assistant the phone uses
-- Pill-shaped widgets can keep their shape at any size. Hold the widget and tap Keep its shape
-- Widgets that keep their shape now have the same margins as the others
-- Notification dots now follow the phone's own rules, so notices an app keeps in the background no longer leave a dot. Settings, Notifications lists what is behind each dot, with a button to clear it
-- Fixed: the taskbar jumped up or down when you held one app and then another
+- Lighter and faster. FoldDock is now built the way Android runs best: it starts in about half the time, uses less memory, and the download is a tenth of the size
+- When an app updates, only its icon is drawn again, not every icon. Nothing is drawn while the home screen is out of sight
+- Notifications take less work, and dots change without redrawing the page
+- Fixed: split screen from the taskbar or an app pair could close again, leaving one app over the whole screen. It now waits for both apps, and tries again if one goes missing
+- With the three-way split set up, two apps on the inner screen now open with Samsung's own split too, without the black flash
+- Fixed: the third app of a pair was sometimes left out

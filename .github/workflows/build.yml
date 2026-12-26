@@ -26,7 +26,7 @@ jobs:
       - name: Point Gradle at the Android SDK
         run: echo "sdk.dir=${ANDROID_SDK_ROOT:-$ANDROID_HOME}" > local.properties
       - name: Build APK
-        run: ./gradlew :app:assembleDebug
+        run: ./gradlew :app:assembleRelease
       # The app looks at /releases/latest. A version that is already out is left alone.
       - name: Publish release
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -35,5 +35,5 @@ jobs:
         run: |
           VERSION=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts | head -1)
           if gh release view "v${VERSION}" >/dev/null 2>&1; then echo "v${VERSION} is already published"; exit 0; fi
-          cp app/build/outputs/apk/debug/app-debug.apk FoldDock.apk
+          cp app/build/outputs/apk/release/app-release.apk FoldDock.apk
           gh release create "v${VERSION}" FoldDock.apk --latest --title "FoldDock ${VERSION}" --notes-file NOTES.md --target "${GITHUB_SHA}"

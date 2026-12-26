@@ -215,7 +215,7 @@ class IconFactory(private val c: Context) {
             kept["${a.componentName.flattenToShortString()} $at"]?.let { return it }
         }
         val b = raw(a).takeIf { pack != null || (it as? AdaptiveIconDrawable)?.monochrome == null }?.let { s.draw(it) } ?: return null
-        synchronized(kept) { if (look == keptLook) kept["${a.componentName.flattenToShortString()} $at"] = b }
+        synchronized(kept) { if (look == keptLook) kept.apply { keys.removeAll { it.startsWith("${a.componentName.flattenToShortString()} ") } }["${a.componentName.flattenToShortString()} $at"] = b }
         return b
     }
 

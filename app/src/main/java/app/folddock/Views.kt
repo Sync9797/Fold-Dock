@@ -74,13 +74,24 @@ class IconView(c: Context, private val maxIcon: Int, showLabel: Boolean, onWallp
         super.onMeasure(w, h)
     }
 
-    fun bind(label: CharSequence, bmp: Bitmap, dotted: Boolean, n: Int = 0) {
-        number = n
+    /** The apps this shows a dot for, and whether it can say how many. */
+    private var dotsFor: List<AppInfo> = emptyList()
+    private var counts = false
+    init { Apps.icons += this }
+
+    /** Dots come and go often, so they are changed in place rather than by drawing whole pages again. */
+    fun redot() {
+        val n = if (counts) dotsFor.sumOf { Apps.counts[it.dotKey] ?: 0 } else 0; val on = dotsFor.any { it.dot }
+        if (n != number || on != dot) { number = n; dot = on }
+    }
+
+    fun bind(label: CharSequence, bmp: Bitmap, dots: List<AppInfo> = emptyList(), count: Boolean = false) {
+        dotsFor = dots; counts = count
         text = if (textSize > 0) label else ""
         contentDescription = label
         val d = BitmapDrawable(resources, bmp).apply { setBounds(0, 0, iconSize, iconSize) }
         setCompoundDrawables(null, d, null, null)
-        dot = dotted
+        redot()
     }
 
     override fun onDraw(cv: Canvas) {
@@ -263,11 +274,11 @@ class FolderTile(c: Context, private val keys: List<String>, private val maxIcon
             val room = cols * rows
             val shown = if (apps.size > room) apps.take(room - 1) else apps
             fun icon() = IconView(context, maxIcon, false, true)
-            shown.forEach { a -> addViewInLayout(icon().apply { bind(a.label, a.icon, a.dot, Apps.counts[a.dotKey] ?: 0); app(a, this) }, -1, LayoutParams(-1, -1)) }
+            shown.forEach { a -> addViewInLayout(icon().apply { bind(a.label, a.icon, listOf(a), true); app(a, this) }, -1, LayoutParams(-1, -1)) }
             // The last place holds a small preview of the apps there was no room for.
             if (apps.size > room) addViewInLayout(icon().apply {
                 val rest = apps.drop(room - 1)
-                bind("${rest.size} more", folderBitmap(context, rest.map { it.key }), rest.any { it.dot }); more(this)
+                bind("${rest.size} more", folderBitmap(context, rest.map { it.key }), rest); more(this)
             }, -1, LayoutParams(-1, -1))
         }
         for (i in 0 until childCount) getChildAt(i).measure(MeasureSpec.makeMeasureSpec(iw / cols, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(ih / rows, MeasureSpec.EXACTLY))
