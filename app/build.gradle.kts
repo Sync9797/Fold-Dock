@@ -7,8 +7,8 @@ android {
         applicationId = "app.folddock"
         minSdk = 33
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.13"
+        versionCode = 14
+        versionName = "0.14"
     }
     // The same key everywhere, so a build from GitHub installs over one from this PC.
     signingConfigs {
@@ -22,4 +22,8 @@ android {
     }
 }
 
-dependencies { implementation("androidx.recyclerview:recyclerview:1.4.0") }
+dependencies {
+    implementation("androidx.recyclerview:recyclerview:1.4.0")
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
+}

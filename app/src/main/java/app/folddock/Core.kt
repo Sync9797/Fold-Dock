@@ -50,7 +50,7 @@ class Palette(c: Context, dark: Boolean = c.isDark) {
     val faint = c.getColor(if (dark) android.R.color.system_neutral2_300 else android.R.color.system_neutral2_600)
     val accent = c.getColor(if (dark) android.R.color.system_accent1_200 else android.R.color.system_accent1_600)
     /** One UI's taskbar: slightly see-through with a hairline edge. */
-    val glass = (if (dark) 0x1B1B21 else 0xF5F5FA) or ((Prefs.of(c).getInt("bar_solid", 90) * 255 / 100) shl 24)
+    val glass = (if (dark) 0x1B1B21 else 0xF5F5FA) or ((Prefs.barSolid(c) * 255 / 100) shl 24)
     val glassEdge = if (dark) 0x40FFFFFF else 0x24000000
     val iconBg = c.getColor(if (dark) android.R.color.system_accent1_800 else android.R.color.system_accent1_100)
     val iconFg = c.getColor(if (dark) android.R.color.system_accent1_100 else android.R.color.system_accent1_800)
@@ -98,9 +98,13 @@ object Prefs {
     /** Blur behind the drawer in pixels, or 0 where the phone has window blurs off (some do in power saving). */
     fun blur(c: Context) = if (canBlur(c)) c.dp(of(c).getInt("drawer_blur", 60) * 0.6f) else 0
     /** Without blur the wallpaper is busier behind the names, so cover more of it. */
-    fun drawerSolid(c: Context) = of(c).getInt("drawer_solid", if (blur(c) > 0) 45 else 75)
+    fun drawerSolid(c: Context) = of(c).getInt("drawer_solid", if (blurs(c)) 45 else 75)
+    /** Whether anything can be blurred here, by Android or by Samsung. */
+    fun blurs(c: Context) = blur(c) > 0 || Glass.here(c) && of(c).getInt("drawer_blur", 60) > 0
+    /** The taskbar, which only Samsung's blur reaches. */
+    fun barSolid(c: Context) = of(c).getInt("bar_solid", if (blur(c) == 0 && blurs(c)) 60 else 90)
     /** The same for the app list over other apps. Without any blur it has to be nearly solid to be readable. */
-    fun panelSolid(c: Context) = of(c).getInt("panel_solid", if (blur(c) > 0 || Glass.here(c) && of(c).getInt("drawer_blur", 60) > 0) 60 else 98)
+    fun panelSolid(c: Context) = of(c).getInt("panel_solid", if (blurs(c)) 60 else 98)
     fun drawerDark(c: Context) = c.isDark || of(c).getString("drawer_tone", "dark") == "dark"
     /** Apps fill up from the bottom edge, within reach of a thumb. */
     fun thumb(c: Context) = of(c).getString("drawer_from", "bottom") == "bottom"
@@ -224,7 +228,11 @@ object Apps {
         // Centred on the drop point, clear of the status and gesture bars.
         val x = ((cx ?: (b.width() / 2f)) - w / 2f).toInt().coerceIn(0, b.width() - w)
         val y = ((cy ?: (b.height() / 2f)) - h / 2f).toInt().coerceIn(c.dp(40), b.height() - h - c.dp(40))
-        val opts = ActivityOptions.makeBasic().setLaunchBounds(android.graphics.Rect(x, y, x + w, y + h)).toBundle()
+        popup(c, app, android.graphics.Rect(x, y, x + w, y + h))
+    }
+
+    fun popup(c: Context, app: AppInfo, at: android.graphics.Rect) {
+        val opts = ActivityOptions.makeBasic().setLaunchBounds(at).toBundle()
         // There is no public setter for this; 5 is WINDOWING_MODE_FREEFORM.
         opts.putInt("android.activity.windowingMode", 5)
         try {
@@ -233,12 +241,18 @@ object Apps {
         } catch (e: Exception) { launch(c, app) }
     }
 
-    /** Opens two apps in split screen, [first] on the left or top. */
-    fun launchSplit(c: Context, first: AppInfo, second: AppInfo) {
+    /** Opens each of [l] as a pop-up in its place. */
+    fun launchPopups(c: Context, l: List<AppInfo>, at: List<Pairs.Place>) =
+        // Together, all but the first may be dropped.
+        l.zip(at).forEachIndexed { n, (a, p) -> main.postDelayed({ popup(c, a, Pairs.bounds(c, p)) }, n * 350L) }
+
+    /** Opens two apps in split screen, [first] on the left or top. [side] is where the second goes, one of [SplitActivity]'s, or 0 for the phone's choice. [over] float on top. */
+    fun launchSplit(c: Context, first: AppInfo, second: AppInfo, side: Int = 0, over: List<AppInfo> = emptyList()) {
         if (first.key == second.key) { launch(c, second); return }
         c.startActivity(Intent(c, SplitActivity::class.java)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
-            .putExtra(SplitActivity.CURRENT, first.key).putExtra(SplitActivity.BESIDE, second.key))
+            .putExtra(SplitActivity.CURRENT, first.key).putExtra(SplitActivity.BESIDE, second.key).putExtra(SplitActivity.SIDE, side)
+            .putExtra(SplitActivity.INNER, c.isInner).putExtra(SplitActivity.OVER, over.map { it.key }.toTypedArray()))
     }
 
     fun hidden(c: Context): Set<String> = Prefs.of(c).getStringSet("hidden", emptySet())!!
@@ -280,6 +294,8 @@ class Item(
     var z = 0
     /** An enlarged folder's space around it, on top of what widgets get, and between its edge and its apps. In dp. */
     var around = AROUND; var inside = INSIDE
+    /** How a pair opens, one of [Pairs.ways]. */
+    var way = ""
     /** A folder big enough to show its apps, rather than an icon. */
     val enlarged get() = type == FOLDER && page >= 0 && (frame?.let { it.width() > 1.3f || it.height() > 1.3f } ?: (w * h > 1))
     fun rect() = frame?.let { RectF(it) } ?: RectF(x.toFloat(), y.toFloat(), (x + w).toFloat(), (y + h).toFloat())
@@ -291,14 +307,14 @@ class Item(
 
     fun json() = JSONObject().put("t", type).put("p", page).put("x", x).put("y", y).put("w", w).put("h", h)
         .put("k", key).put("i", widget).put("n", title).put("a", JSONArray(apps))
-        .apply { if (z != 0) put("z", z); if (around != AROUND) put("fa", around); if (inside != INSIDE) put("fi", inside); frame?.let { f -> put("f", JSONArray(listOf(f.left, f.top, f.right, f.bottom).map { it.toDouble() })) } }
+        .apply { if (way.isNotEmpty()) put("o", way); if (z != 0) put("z", z); if (around != AROUND) put("fa", around); if (inside != INSIDE) put("fi", inside); frame?.let { f -> put("f", JSONArray(listOf(f.left, f.top, f.right, f.bottom).map { it.toDouble() })) } }
 
     companion object {
         const val DOCK = -1
         const val AROUND = 0; const val INSIDE = 6
         /** The taskbar's second page: more apps, or one widget four wide and one tall. */
         const val DOCK2 = -2
-        const val APP = "app"; const val FOLDER = "folder"; const val WIDGET = "widget"
+        const val APP = "app"; const val FOLDER = "folder"; const val WIDGET = "widget"; const val PAIR = "pair"
         /** Takes no room, and only keeps an empty page from closing. */
         const val BLANK = "blank"
         fun from(o: JSONObject): Item {
@@ -306,7 +322,7 @@ class Item(
             return Item(o.getString("t"), o.getInt("p"), o.getInt("x"), o.getInt("y"), o.getInt("w"), o.getInt("h"),
                 if (o.isNull("k")) null else o.optString("k"), o.optInt("i"), o.optString("n"),
                 MutableList(a.length()) { a.getString(it) }).apply {
-                z = o.optInt("z"); around = o.optInt("fa", AROUND); inside = o.optInt("fi", INSIDE)
+                way = o.optString("o"); z = o.optInt("z"); around = o.optInt("fa", AROUND); inside = o.optInt("fi", INSIDE)
                 o.optJSONArray("f")?.let { f -> frame = RectF(f.getDouble(0).toFloat(), f.getDouble(1).toFloat(), f.getDouble(2).toFloat(), f.getDouble(3).toFloat()) }
             }
         }
@@ -362,6 +378,11 @@ class Layout(private val c: Context) {
         list.forEachIndexed { n, it -> it.x = n }
         return true
     }
+
+    /** Everything here as text, to compare or come back to. */
+    fun snapshot() = JSONArray(items.map { it.json() }).toString()
+    /** Puts a [snapshot] back. A new [Layout] shows it. */
+    fun restore(s: String, page: Int) = Prefs.of(c).edit().putString(name, s).putInt(homeKey, page).apply()
 
     val stored get() = Prefs.of(c).getString(name, null)
     val isNew get() = !Prefs.of(c).contains(name)
@@ -474,7 +495,7 @@ class Layout(private val c: Context) {
         val ready = Apps.loaded && Apps.all.isNotEmpty()
         for (i in items.toList()) {
             if (i.type == Item.APP && ready && Apps[i.key] == null) items -= i
-            if (i.type == Item.FOLDER) {
+            if (i.type == Item.FOLDER || i.type == Item.PAIR) {
                 if (ready) i.apps.removeAll { Apps[it] == null }
                 if (i.apps.size < 2) {
                     items -= i

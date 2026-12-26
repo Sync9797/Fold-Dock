@@ -22,6 +22,13 @@ fun rounded(color: Int, radius: Float) = GradientDrawable().apply { setColor(col
 fun glass(c: Context, radius: Int) = rounded(Palette(c).glass, c.dp(radius).toFloat())
     .apply { setStroke(c.dp(1).coerceAtLeast(1), Palette(c).glassEdge) }
 
+/** Gives [v] the taskbar's look, with Samsung's blur behind it on phones where only that works. */
+fun frost(v: View, radius: Int) {
+    val c = v.context
+    v.background = glass(c, radius)
+    if (Prefs.blur(c) == 0 && Prefs.barSolid(c) < 100) Glass.put(v, Prefs.of(c).getInt("drawer_blur", 60) * 2, Palette(c).glass and 0xFFFFFF or (0x33 shl 24), c.dp(radius).toFloat())
+}
+
 /** One UI's notification dot. */
 const val DOT = 0xFFF2791E.toInt()
 private const val TICK = 0xFF1A73E8.toInt()

@@ -186,6 +186,7 @@ class SettingsActivity : Activity() {
         val outer = box; box = into; card = null
         if (q.isEmpty()) {
             Updater.ready?.let { newCard(); link("Version ${it.version} is ready", "Tap to update FoldDock", R.drawable.act_update) { open("updates") } }
+            if (AutoBackup.stuck(this)) { newCard(); link("Backups aren't being saved", "Tap to choose the folder again", R.drawable.set_backup) { open("backup") } }
             val bar = Prefs.of(this).getBoolean("just_bar", false)
             if (!isHome() && !bar || !taskbarOn()) {
                 head("Finish setting up")
@@ -257,6 +258,7 @@ class SettingsActivity : Activity() {
     private fun setupPage() {
         newCard()
         homeStep(); taskbarStep(); dotsStep()
+        if (Panes.samsung) step("Three apps side by side", "Optional. Lets app pairs use Samsung's three-way split, set up with Shizuku or a computer", Panes.ready(this)) { Panes.explain(this) { fill() } }
         step("App info", "Permissions and restricted settings", null) {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
         }
@@ -377,24 +379,30 @@ class SettingsActivity : Activity() {
         if (note == null) here.forEach { i ->
             val folder = i.type == Item.FOLDER
             val a = Apps[i.key]
-            val name = if (folder) i.title.ifEmpty { "Folder" } else a?.label ?: "App"
+            val name = if (folder) i.title.ifEmpty { "Folder" } else if (i.type == Item.PAIR) Pairs.name(i) else a?.label ?: "App"
             val start = LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(grip(name, rows) { from, to ->
                     val list = here.toMutableList(); list.add(to, list.removeAt(from)); list.forEachIndexed { n, it -> it.x = n }; save()
                 })
-                addView(ImageView(context).apply { setImageBitmap(if (folder) folderBitmap(context, i.apps) else a?.icon) },
+                addView(ImageView(context).apply { setImageBitmap(if (folder) folderBitmap(context, i.apps) else if (i.type == Item.PAIR) Pairs.icon(context, i) else a?.icon) },
                     LinearLayout.LayoutParams(dp(38), dp(38)).apply { marginEnd = dp(16) })
             }
-            rows += row(name, if (folder) "${i.apps.size} apps. Tap to change" else null, text("Remove", 15f, pal.accent).apply {
+            rows += row(name, if (folder) "${i.apps.size} apps. Tap to change" else if (i.type == Item.PAIR) "${i.apps.size} apps, opened together. Tap to change" else null, text("Remove", 15f, pal.accent).apply {
                 setPadding(dp(8), dp(10), 0, dp(10)); setOnClickListener { l.items -= i; save() }
-            }, start).apply { if (folder) setOnClickListener { editFolder(i, save) } }
+            }, start).apply { if (folder) setOnClickListener { editFolder(i, save) } else if (i.type == Item.PAIR) setOnClickListener { Pairs.edit(this@SettingsActivity, i, false, save) } }
         }
         fun full(n: Int): Boolean = (n > room).also { if (it) Toast.makeText(this, "This page holds ${l.dock}. Raise the limit below, or remove some first", Toast.LENGTH_LONG).show() }
         fun add(i: Item) { l.dockInsert(i, l.bar(page).size, page) }
         row("Add apps", if (room > 0) "Room for $room more" else "Full", text("+", 24f, pal.accent)).setOnClickListener {
             pick("Add to the taskbar", Apps.visible(this).filter { a -> here.none { it.key == a.key } }) { p ->
                 if (!full(p.size)) { p.forEach { add(Item(Item.APP, key = it.key)) }; save() }
+            }
+        }
+        row("Add an app pair", "Two to four apps that open together", text("+", 24f, pal.accent)).setOnClickListener {
+            if (!full(1)) pick("Apps to open together", Apps.visible(this).filter { it.user == android.os.Process.myUserHandle() }) { p ->
+                if (p.size !in 2..Pairs.MOST) Toast.makeText(this, "Tick two, three or four apps", Toast.LENGTH_SHORT).show()
+                else Item(Item.PAIR, apps = p.map { it.key }.toMutableList()).let { i -> Pairs.edit(this, i, true) { add(i); save() } }
             }
         }
         row("Add a folder", "Several apps behind one icon", text("+", 24f, pal.accent)).setOnClickListener {
@@ -524,7 +532,7 @@ class SettingsActivity : Activity() {
     private fun themePage() {
         newCard()
         choice("Day and night", "theme", "auto", linkedMapOf("auto" to "Follow phone", "light" to "Always light", "dark" to "Always dark")) { recreate() }
-        slider("Taskbar solidness", "bar_solid", 90, 20, 100, 5)
+        slider("Taskbar solidness", "bar_solid", Prefs.barSolid(this), 20, 100, 5)
         slider("Solidness of its app list", "panel_solid", Prefs.panelSolid(this), 0, 100, 5)
         head("App drawer")
         choice("Colour", "drawer_tone", "dark", linkedMapOf("dark" to "Dark", "auto" to "Same as day and night"))
@@ -831,6 +839,19 @@ class SettingsActivity : Activity() {
         row("Restore a backup", "Replaces your current settings and layouts", null).setOnClickListener {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 3)
         }
+        head("By itself")
+        choice("Back up", "auto_backup", 0, linkedMapOf(0 to "Never", 1 to "Every day", 7 to "Every week", 30 to "Every month")) {
+            if (AutoBackup.every(this) > 0 && AutoBackup.folder(this) == null) AutoBackup.choose(this, 7)
+            box.post { fill() }
+        }
+        if (AutoBackup.every(this) > 0 || note != null) {
+            row("Folder", AutoBackup.folderName(this) ?: "Not chosen yet. Tap to choose where they go", null).setOnClickListener { AutoBackup.choose(this, 7) }
+            if (AutoBackup.folder(this) != null) row("Back up now", if (AutoBackup.failed(this)) "The last one couldn't be saved. Try again, or choose the folder again"
+                else AutoBackup.last(this).let { if (it == 0L) "None saved yet" else "Last saved ${android.text.format.DateUtils.formatDateTime(this, it, android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_SHOW_TIME)}" }, null).setOnClickListener {
+                AutoBackup.run(this) { ok -> Toast.makeText(this, if (ok) "Backup saved" else "Couldn't save there", Toast.LENGTH_LONG).show(); if (at == "backup" && !isDestroyed) fill() }
+            }
+            row("The newest five are kept", "Older ones made this way are deleted. Those you save yourself are left alone", null)
+        }
         head("What's in it")
         row("Settings", "Everything on these pages, and the hidden apps list", null)
         row("Layouts", "The home pages, dock, taskbar, folders and widgets of both screens", null)
@@ -917,6 +938,11 @@ class SettingsActivity : Activity() {
         }
         val uri = d?.data
         if (res != RESULT_OK || uri == null) return
+        if (req == 7) {
+            if (runCatching { AutoBackup.chosen(this, uri) }.isSuccess) AutoBackup.run(this) { ok ->
+                Toast.makeText(this, if (ok) "Backup saved" else "Couldn't save there", Toast.LENGTH_LONG).show(); if (at == "backup" && !isDestroyed) fill() }
+            else Toast.makeText(this, "That folder can't be used", Toast.LENGTH_LONG).show()
+        }
         if (req == 2) Toast.makeText(this, if (runCatching { Backup.write(this, uri) }.isSuccess) "Backup saved" else "Couldn't save there", Toast.LENGTH_LONG).show()
         if (req == 3) runCatching { Backup.read(this, uri) }.onSuccess { askRestore(it) }
             .onFailure { Toast.makeText(this, "That isn't a FoldDock backup. Nothing was changed", Toast.LENGTH_LONG).show() }

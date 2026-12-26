@@ -319,7 +319,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
 
     private fun showBar() {
         if (bar != null || panel != null || !Apps.loaded) return
-        slid()
+        slid(); AutoBackup.maybe(this)
         val pal = Palette(ctx)
         val row = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(8), dp(14), dp(8)) }
         val most0 = if (ctx.isInner) 48f else 42f
@@ -336,7 +336,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
 
         val all = ImageView(ctx).apply {
             setImageResource(R.drawable.ic_apps); setColorFilter(pal.accent); contentDescription = "All apps"
-            background = glass(ctx, 30)
+            frost(this, 30)
             setPadding(dp(14), dp(14), dp(14), dp(14))
             setOnClickListener { hideBar(); showPanel() }
         }
@@ -349,6 +349,9 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
             if (i.type == Item.FOLDER) cell(ImageView(ctx).apply {
                 setImageBitmap(folderBitmap(ctx, i.apps, tile = false)); contentDescription = i.title.ifEmpty { "Folder" }
                 setOnClickListener { showMenu(i.apps.mapNotNull { Apps[it] }.map { a -> a.label to { open(a, this) } }) }
+            }) else if (i.type == Item.PAIR) cell(ImageView(ctx).apply {
+                setImageBitmap(Pairs.icon(ctx, i)); contentDescription = Pairs.name(i)
+                setOnClickListener { hideBar(); Pairs.open(this@TaskbarService, i) }
             }) else Apps[i.key]?.let { cell(appIcon(it)) }
         }
         val pins = (pinned + second).mapNotNull { Apps[it.key]?.pkg }.toSet()
@@ -425,7 +428,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         }.apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; setPadding(dp(16), dp(12), dp(16), dp(16)); clipToPadding = false }
         scroll.apply {
             isHorizontalScrollBarEnabled = false; clipToOutline = true
-            background = glass(ctx, 34); addView(row)
+            frost(this, 34); addView(row)
         }
         val line = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL; clipToPadding = false; clipChildren = false }
         if (Prefs.of(ctx).getBoolean("bar_apps", true)) line.addView(all, LinearLayout.LayoutParams(ctx.dp(52), ctx.dp(52)).apply { marginEnd = ctx.dp(8) })

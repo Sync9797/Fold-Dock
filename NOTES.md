@@ -1,3 +1,6 @@
-- Widgets and folders now change size live under your finger while you drag their edges
-- Resize the home screen, in Settings, Home screen, shows the home screen while you change its size, icons and empty space
-- The taskbar's app list is see-through with a blur behind it, using Samsung's own blur on Samsung phones. Settings, Theme sets how solid it is
+- Undo shows for a few seconds after you move or remove something on the home screen, or remove a page. A widget brought back keeps its setup
+- App pairs: hold an app and choose App pair for one icon that opens two, three or four apps, in split screen, floating or both. A picture of the phone shows where each app goes, and tapping two apps swaps them
+- On Samsung phones, pairs can split left and right or top and bottom. Three apps side by side on the inner screen needs a one-time setup with Shizuku or a computer, under Settings, Setup. Without it, the third app floats
+- Automatic backups, daily, weekly or monthly, to a folder you choose. Settings, Backup
+- Samsung's blur also sits behind the home screen's app list and the taskbar, on Samsung phones
+- Uninstalling an app with device admin access now says so first and opens the right settings page

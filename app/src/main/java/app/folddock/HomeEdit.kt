@@ -164,6 +164,7 @@ class HomeEdit(
                 val icon = when (i.type) {
                     Item.FOLDER -> folderBitmap(context, i.apps, true)
                     Item.WIDGET -> null
+                    Item.PAIR -> Pairs.icon(context, i)
                     else -> Apps[i.key]?.icon
                 }
                 if (pic != null) c.drawBitmap(pic, null, r, p)

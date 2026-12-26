@@ -84,6 +84,8 @@ class HomeActivity : Activity() {
 
     private var span = 1
     private var splitWith: AppInfo? = null
+    /** The app picked next makes a pair with [splitWith] instead of opening beside it. */
+    private var pairing = false
 
     /** Empty space beside and above the pages, when they don't fill the screen. */
     private val side get() = resources.displayMetrics.run {
@@ -151,7 +153,7 @@ class HomeActivity : Activity() {
         super.onStart(); Widgets.listen(this, this)
         Prefs.of(this).registerOnSharedPreferenceChangeListener(onPrefs)
     }
-    override fun onStop() { super.onStop(); endResize(); Widgets.leave(this, this); closeDrawer(false); closeEdit()
+    override fun onStop() { super.onStop(); forget(); AutoBackup.maybe(this); endResize(); Widgets.leave(this, this); closeDrawer(false); closeEdit()
         Prefs.of(this).unregisterOnSharedPreferenceChangeListener(onPrefs); main.removeCallbacks(sync) }
     override fun onResume() {
         super.onResume()
@@ -171,14 +173,14 @@ class HomeActivity : Activity() {
         if (prefsNow() != prefsSeen || screenNow() != screenSeen) rebuild()
         else if (layout.stored != null && layout.stored != layoutSeen) {
             // The taskbar pinned or unpinned something.
-            layout = Layout(this); appsChanged()
+            forget(); layout = Layout(this); appsChanged()
         }
     }
     private fun rebuild() {
         // Unfolding starts at the default page. Turning the phone stays where it was.
         val folded = isInner != innerSeen; val at = page
         prefsSeen = prefsNow(); screenSeen = screenNow(); innerSeen = isInner
-        popup?.dismiss(); closeFrame(); closeEdit(); folderPanel = null; drawerOpen = false; splitWith = null; cover(false)
+        popup?.dismiss(); closeFrame(); closeEdit(); folderPanel = null; drawerOpen = false; splitWith = null; pairing = false; forget(); cover(false)
         pager.adapter = null; drawer.animate().cancel()
         layout = Layout(this); span = Prefs.span(this)
         build(); Apps.start(this); appsChanged()
@@ -294,12 +296,12 @@ class HomeActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             addView(ImageView(context).apply {
                 setImageResource(R.drawable.ic_apps); setColorFilter(pal.accent); contentDescription = "All apps"
-                background = glass(context, 30); setPadding(dp(14), dp(14), dp(14), dp(14))
+                frost(this, 30); setPadding(dp(14), dp(14), dp(14), dp(14))
                 setOnClickListener { openDrawer() }
             }, LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginEnd = dp(8) })
             if (clear || !Prefs.of(context).getBoolean("bar_apps", true)) getChildAt(0).visibility = View.GONE
             addView(FrameLayout(context).apply {
-                if (!clear) background = glass(context, 33)
+                if (!clear) frost(this, 33)
                 setPadding(dp(10), dp(3), dp(10), dp(3))
                 addView(dock, FrameLayout.LayoutParams(dp(60), dp(60)))
             })
@@ -323,7 +325,10 @@ class HomeActivity : Activity() {
         drawer = DrawerView(this,
             onLaunch = { a, v ->
                 val first = splitWith
-                if (first != null) { closeDrawer(false); Apps.launchSplit(this, first, a) } else {
+                if (first != null && pairing) {
+                    if (a.key == first.key || a.user != Process.myUserHandle()) Toast.makeText(this, "Choose a different app", Toast.LENGTH_SHORT).show()
+                    else { closeDrawer(true); addPair(first, a) }
+                } else if (first != null) { closeDrawer(false); Apps.launchSplit(this, first, a) } else {
                     Apps.launch(this, a, v)
                     // Our own settings leave the home screen showing.
                     if (a.pkg == packageName) closeDrawer(true)
@@ -518,7 +523,11 @@ class HomeActivity : Activity() {
         Item.BLANK -> null
         else -> if (i.enlarged && !inDock) folderTile(i) else IconView(this, if (inDock) minOf(if (Prefs.dockLook(this) == "bar") dp(50) else dp(56 * Prefs.iconScale(this) * Prefs.homeScale(this)).coerceAtMost(dp(60)), dock.layoutParams.width / dock.cols - dp(6)) else dp(Prefs.homeIcon(this)), !inDock && Prefs.labels(this), true).apply {
             setPadding(dp(3), 0, dp(3), 0)
-            if (i.type == Item.FOLDER) {
+            if (i.type == Item.PAIR) {
+                bind(Pairs.name(i), Pairs.icon(context, i, !inDock || Prefs.dockLook(context) != "bar"), i.apps.any { Apps[it]?.pkg in Apps.dotted })
+                setOnClickListener { Pairs.open(this@HomeActivity, i) }
+                pressable(this, i, null) { itemMenu(this, i) }
+            } else if (i.type == Item.FOLDER) {
                 bind(i.title.ifEmpty { "Folder" }, folderBitmap(context, i.apps, !inDock || Prefs.dockLook(context) != "bar"), i.apps.any { Apps[it]?.pkg in Apps.dotted })
                 setOnClickListener { openFolder(i) }
                 pressable(this, i, null) { itemMenu(this, i) }
@@ -635,6 +644,7 @@ class HomeActivity : Activity() {
         if (mine) {
             acts += Act(R.drawable.act_split, "Split view") { pickSplit(a) }
             acts += Act(R.drawable.act_popup, "Pop-up") { Apps.launchPopup(this, a) }
+            if (!Prefs.locked(this)) acts += Act(R.drawable.act_pair, "App pair") { pickPair(a) }
         }
         if (fresh) {
             acts += Act(R.drawable.act_add, "Add to Home") { addToHome(item) }
@@ -647,12 +657,26 @@ class HomeActivity : Activity() {
             acts += Act(R.drawable.act_hide, "Hide") { Apps.hide(this, a.key); prefsSeen = prefsNow(); drawer.closeFolder(); drawer.refresh() }
         } else if (!Prefs.locked(this)) acts += Act(R.drawable.act_remove, "Remove") { removeItem(item, folder) }
         acts += Act(R.drawable.act_edit, "Edit") { AppEdit(this, a) { AppEdit.askPhoto(this, REQ_PHOTO) }.also { editing = it }.show() }
-        if (mine) acts += Act(R.drawable.act_trash, "Uninstall") { startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:${a.pkg}"))) }
+        if (mine) acts += Act(R.drawable.act_trash, "Uninstall") { uninstall(a) }
         showMenu(v, appMenuView(this, a, acts) { popup?.dismiss() }, dp(290))
         if (fresh) trackDrag(v, item, null, true)
     }
 
     private var editing: AppEdit? = null
+
+    /** Android refuses to remove an app with device admin access and only says so afterwards, so say it first. */
+    private fun uninstall(a: AppInfo) {
+        fun go() = startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:${a.pkg}")))
+        val admin = runCatching { getSystemService(android.app.admin.DevicePolicyManager::class.java).activeAdmins }.getOrNull().orEmpty().any { it.packageName == a.pkg }
+        if (!admin) { go(); return }
+        android.app.AlertDialog.Builder(this).setTitle("${a.label} can't be uninstalled yet")
+            .setMessage("It has device admin access, and Android keeps such apps until that is turned off. Turn it off in the list that opens next, then come back and uninstall it.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Open settings") { _, _ ->
+                val list = Intent().setClassName("com.android.settings", "com.android.settings.Settings\$DeviceAdminSettingsActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (runCatching { startActivity(list) }.isFailure) runCatching { startActivity(Intent(android.provider.Settings.ACTION_SECURITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }.show()
+    }
 
     private fun pickCategory(a: AppInfo) {
         val all = Sections.list(this).filter { it.on }
@@ -672,9 +696,25 @@ class HomeActivity : Activity() {
         openDrawer()
     }
 
+    private fun pickPair(a: AppInfo) {
+        closeFolder(); drawer.closeFolder()
+        splitWith = a; pairing = true
+        drawer.prompt("Pair with")
+        openDrawer()
+    }
+    private fun addPair(one: AppInfo, two: AppInfo) {
+        val i = Item(Item.PAIR, apps = mutableListOf(one.key, two.key))
+        Pairs.edit(this, i, true) { addToHome(i) }
+    }
+
     private fun itemMenu(v: View, i: Item) {
         val free = !Prefs.locked(this)
         val onBar = i.page < 0
+        if (i.type == Item.PAIR) {
+            if (free) showMenu(v, actMenuView(this, Pairs.name(i), listOf(Act(R.drawable.act_edit, "Change pair") { Pairs.edit(this, i, false) { commit() } }),
+                listOf(Act(R.drawable.act_remove, "Remove pair") { removeItem(i, null) })) { popup?.dismiss() }, dp(250))
+            return
+        }
         if (i.type != Item.WIDGET) {
             if (!free) return
             if (onBar) { showMenu(v, listOf("Remove" to { removeItem(i, null) })); return }
@@ -700,7 +740,7 @@ class HomeActivity : Activity() {
                     layout.placeAnywhere(Item(Item.WIDGET, w = i.w, h = i.h, widget = id), i.page.coerceAtLeast(0)); commit()
                 }
                 danger += Act(R.drawable.act_remove, "Remove this widget") {
-                    val id = i.widget; i.stack = i.stack - id; host.deleteAppWidgetId(id); commit()
+                    val was = before(); val id = i.widget; i.stack = i.stack - id; doomed += id; removed = true; commit(); offer(was)
                 }
             }
             danger += Act(R.drawable.act_remove, if (i.stack.size > 1) "Remove stack" else "Remove widget") { removeItem(i, null) }
@@ -788,13 +828,56 @@ class HomeActivity : Activity() {
     }
 
     private fun removeItem(i: Item, folder: Item?) {
+        // While dragging, the end of the drag offers the way back.
+        val back = if (dragFrom == null) before() else null
         if (folder != null) folder.apps -= i.key!! else layout.items -= i
-        i.stack.forEach { host.deleteAppWidgetId(it) }
+        doomed += i.stack; removed = true
         closeFolder(); commit()
+        back?.let { offer(it) }
     }
 
     private fun addToHome(i: Item) { layout.placeAnywhere(i, page); closeDrawer(true); commit(); pager.smoothScrollToPosition(i.page / span) }
-    private fun commit() { layout.tidy(); layout.save(); render() }
+    private fun commit() { if (undo != null) forget(); layout.tidy(); layout.save(); render() }
+
+    // ---- Undo -------------------------------------------------------------------------------------
+
+    private class Was(val layout: Layout, val items: String, val home: Int)
+    private var undo: View? = null
+    /** Widgets taken off the home screen. They are only given up once there is no way back, as they'd need setting up again. */
+    private val doomed = ArrayList<Int>()
+    private var removed = false
+    private var dragFrom: Was? = null
+    private val late = Runnable { forget() }
+
+    private fun before(): Was { forget(); removed = false; return Was(layout, layout.snapshot(), layout.home) }
+    /** The order they are stored in changes without anything moving. */
+    private fun parts(s: String) = org.json.JSONArray(s).let { a -> (0 until a.length()).map { a.getJSONObject(it).toString() }.sorted() }
+
+    private fun offer(was: Was, name: String? = null) {
+        if (was.layout !== layout || parts(was.items) == parts(layout.snapshot())) { forget(); return }
+        val pal = Palette(this)
+        val bar = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; background = rounded(pal.raised, dp(24).toFloat()); elevation = dp(10).toFloat(); isClickable = true
+            fun part(s: String, color: Int) = TextView(context).apply { text = s; textSize = 16f; setTextColor(color); gravity = Gravity.CENTER; setPadding(dp(18), 0, dp(18), 0) }
+            addView(part(name ?: if (removed) "Removed" else "Changed", pal.text), LinearLayout.LayoutParams(-2, -1))
+            addView(part("Undo", pal.accent).apply { setOnClickListener { goBack(was) } }, LinearLayout.LayoutParams(-2, -1))
+        }
+        undo = bar
+        root.addView(bar, FrameLayout.LayoutParams(-2, dp(48), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = insets.top + dp(8) })
+        bar.alpha = 0f; bar.animate().alpha(1f).setDuration(150).start()
+        main.postDelayed(late, 6000)
+    }
+    private fun goBack(was: Was) {
+        doomed.clear(); forget(); popup?.dismiss(); closeFrame(); closeFolder(); closeEdit()
+        layout.restore(was.items, was.home)
+        layout = Layout(this); render()
+    }
+    /** From here on there is no way back. */
+    private fun forget() {
+        main.removeCallbacks(late)
+        undo?.let { root.removeView(it) }; undo = null
+        doomed.forEach { host.deleteAppWidgetId(it) }; doomed.clear()
+    }
 
     // ---- Drop handling ------------------------------------------------------------------------
 
@@ -839,7 +922,7 @@ class HomeActivity : Activity() {
     /** Middle of a dock icon means "make a folder", anywhere else means "insert here". */
     private fun dockTarget(d: Drag, l: FloatArray): Pair<Item?, Int> {
         val f = l[0] / dock.cellW
-        val over = layout.bar(barPage).getOrNull(kotlin.math.floor(f).toInt())
+        val over = layout.bar(barPage).getOrNull(kotlin.math.floor(f).toInt())?.takeIf { it.type != Item.PAIR }
         val middle = f - kotlin.math.floor(f) in 0.28f..0.72f
         val folder = if (middle && d.item.type == Item.APP && over !== d.item) over else null
         return folder to Math.round(f).coerceIn(0, layout.bar(barPage).size)
@@ -854,6 +937,7 @@ class HomeActivity : Activity() {
         val d = e.localState as? Drag ?: return false
         when (e.action) {
             DragEvent.ACTION_DRAG_STARTED -> {
+                dragFrom = before()
                 extraPage = true; pages.notifyItemInserted(pages.itemCount - 1); dots.count = pages.itemCount
                 if (!d.fresh) remove.visibility = View.VISIBLE
             }
@@ -909,6 +993,7 @@ class HomeActivity : Activity() {
                 sorting?.settle(); sorting = null; if (carrying) putDown()
                 edge = 0; main.removeCallbacks(turnPage); extraPage = false
                 remove.visibility = View.GONE; clearHover(); commit()
+                dragFrom?.let { offer(it, if (removed) null else if (d.fresh) "Added" else "Moved") }; dragFrom = null
                 // A widget or large folder that was just moved keeps its handles, to be resized where it landed.
                 if (moved === d.item && d.item in layout.items && d.item.page >= 0) pager.post { if (gridAt(d.item.page) != null) openFrame(d.item) }
                 moved = null
@@ -1044,7 +1129,7 @@ class HomeActivity : Activity() {
     private fun closeDrawer(animate: Boolean) {
         if (drawer.visibility != View.VISIBLE) return
         drawerOpen = false; cover(false)
-        splitWith = null; drawer.prompt(null)
+        splitWith = null; pairing = false; drawer.prompt(null)
         val done = Runnable { drawer.visibility = View.INVISIBLE; drawer.reset() }
         drawer.animate().cancel(); column.animate().cancel()
         if (animate) {
@@ -1330,9 +1415,10 @@ class HomeActivity : Activity() {
             onOpen = { p -> closeEdit(); pager.scrollToPosition(p / span) },
             onSwap = { a, b -> layout.swapPages(a, b); commit() },
             onRemove = { p ->
+                val was = before()
                 val gone = layout.items.filter { it.page == p }
-                gone.flatMap { it.stack }.forEach { host.deleteAppWidgetId(it) }
-                layout.items.removeAll(gone); commit()
+                doomed += gone.flatMap { it.stack }
+                layout.items.removeAll(gone); commit(); offer(was, "Page removed")
             },
             onAdd = { layout.addPage(); commit() },
             onClose = { closeEdit() },

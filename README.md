@@ -57,6 +57,9 @@ pop-up window (drop in the middle).
 | `Backup.kt` | Saves and restores settings, layouts, widgets and own icons as one JSON file |
 | `Resize.kt` | The sliders shown under the home screen while it is resized |
 | `Glass.kt` | Samsung's own blur, where the phone has it |
+| `Pairs.kt` | App pairs, two to four apps behind one icon, and Samsung's three-way split |
+| `ShizukuHelp.kt` | Asks Shizuku for the two permissions that split needs |
+| `AutoBackup.kt` | Backups saved by themselves to a chosen folder |
 | `Updater.kt` | Finds new versions on GitHub and installs them. The only use of the internet |
 | `Smart.kt` | Calculator, Discover, Google and Samsung Finder launching |
 | `Icons.kt` | Icon shapes, icon packs, themed icons |
@@ -64,7 +67,8 @@ pop-up window (drop in the middle).
 
 ## Known limits
 
-- Android chooses the split direction (side by side or stacked); there is no public way to set it.
+- Android has no public way to choose the split direction (side by side or stacked). App pairs use an undocumented option that Samsung phones read; others choose for themselves.
+- Samsung's three-way split needs the `DUMP` and `PACKAGE_USAGE_STATS` permissions, which only Shizuku or `adb` can grant. FoldDock uses them for that alone. Without them, the third app floats.
 - Pop-up windows need the phone to support freeform windows. Samsung does; stock Android has it off.
 - Google only lets system launchers place Discover inside a home page, so it opens as its own screen.
 - Samsung doesn't document how to open Finder. Since One UI 6 it is a search screen inside One UI Home, so that is tried first. If it fails, pick a screen under Search and Google, or use Copy Finder details there.

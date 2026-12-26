@@ -1,6 +1,7 @@
 package app.folddock
 
 import android.app.Activity
+import android.app.ActivityOptions
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
@@ -22,12 +23,15 @@ class SplitActivity : Activity() {
             first = this
             // Wait out our own opening transition, or the system won't pull this task into the split.
             main.postDelayed({ runCatching {
+                // Samsung's system reads which side to split on from here. Other phones ignore it and choose for themselves.
+                val side = intent.getIntExtra(SIDE, 0)
+                val opts = if (side == 0) null else ActivityOptions.makeBasic().toBundle().apply { putInt("android:activity.enterSplitSideWithAdjacentFlag", side) }
                 startActivity(Intent(this, SplitActivity::class.java).putExtras(intent).putExtra(SECOND, true)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT), opts)
             } }, 450)
         } else main.postDelayed({ fill(12) }, 200)
         // Never linger: an invisible activity would swallow touches.
-        main.postDelayed({ finish() }, 3000)
+        main.postDelayed({ finish() }, 4000)
     }
 
     /** Runs in the second half. */
@@ -47,7 +51,11 @@ class SplitActivity : Activity() {
             Apps[intent.getStringExtra(CURRENT)]?.let { one.openHere(it) }
             two.openHere(beside)
         }
-        main.postDelayed({ other?.finish(); finish() }, 700)
+        val over = intent.getStringArrayExtra(OVER).orEmpty().mapNotNull { Apps[it] }
+        val at = Pairs.places("", over.size + 2, intent.getBooleanExtra(INNER, false)).drop(2)
+        // Not from here, or they would join this half.
+        over.forEachIndexed { n, a -> main.postDelayed({ Apps.popup(applicationContext, a, Pairs.bounds(this, at[n])) }, 600 + n * 350L) }
+        main.postDelayed({ other?.finish(); finish() }, 700 + over.size * 350L)
     }
 
     private fun openHere(a: AppInfo) {
@@ -64,7 +72,8 @@ class SplitActivity : Activity() {
     }
 
     companion object {
-        const val BESIDE = "beside"; const val CURRENT = "current"
+        const val BESIDE = "beside"; const val CURRENT = "current"; const val SIDE = "side"; const val OVER = "over"; const val INNER = "inner"
+        const val BOTTOM = 2; const val RIGHT = 4
         private const val SECOND = "second"
         private var first: SplitActivity? = null
     }
