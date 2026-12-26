@@ -80,8 +80,27 @@ class HomeActivity : Activity() {
     private var splitWith: AppInfo? = null
 
     /** Empty space beside and above the pages, when they don't fill the screen. */
-    private val side get() = (resources.displayMetrics.widthPixels * (1 - Prefs.homeScale(this)) / 2).toInt()
-    private val above get() = (resources.displayMetrics.heightPixels * (1 - Prefs.homeScale(this)) / 2).toInt()
+    private val side get() = resources.displayMetrics.run {
+        // Turned on its side, the inner screen keeps its pages about as wide as they were, or everything would be stretched.
+        val most = if (wide && span == 1) minOf(widthPixels * Prefs.homeScale(this@HomeActivity), heightPixels * Prefs.homeScale(this@HomeActivity) * 1.05f)
+            else widthPixels * Prefs.homeScale(this@HomeActivity)
+        ((widthPixels - most) / 2).toInt()
+    }
+    private val above get() = if (wide) 0 else (resources.displayMetrics.heightPixels * (1 - Prefs.homeScale(this)) / 2).toInt()
+    /** The inner screen, turned on its side. */
+    private val wide get() = isInner && resources.displayMetrics.run { widthPixels > heightPixels }
+
+    /**
+     * How much shorter a page [height] pixels tall is than it would be upright. Sideways, widgets and folders are laid out at
+     * their upright height and shrunk by this, so they keep their look instead of changing to fit.
+     */
+    private fun shrink(height: Float): Float {
+        if (!wide || height <= 0) return 1f
+        val more = resources.displayMetrics.run { widthPixels - heightPixels - widthPixels * (1 - Prefs.homeScale(this@HomeActivity)) / 2 }
+        return (height / (height + more)).coerceIn(0.5f, 1f)
+    }
+    private fun fitted(v: View, i: Item): View = if (!wide || i.page < 0) v else
+        Keep.Box(this, v, keeps = false) { _, h -> shrink(h * resources.displayMetrics.density * layout.rows / i.rect().height()) }
 
     /** First home page on screen. With mirroring, a screenful holds two pages. */
     private val page get() = screenful * span
@@ -90,6 +109,7 @@ class HomeActivity : Activity() {
     }
     /** What the screen was like when this was last built. */
     private var screenSeen = ""
+    private var innerSeen = false
     private fun screenNow() = resources.configuration.run { "$screenWidthDp $screenHeightDp $smallestScreenWidthDp $densityDpi" }
 
     /** Folding and unfolding. Handled here rather than by a restart, which phones may skip or put off. */
@@ -102,7 +122,7 @@ class HomeActivity : Activity() {
         super.onCreate(b)
         window.setDecorFitsSystemWindows(false)
         pendingWidget = b?.getInt("w") ?: 0; pendingStack = b?.getInt("ws") ?: 0; pendingBar = b?.getBoolean("wb") ?: false
-        prefsSeen = prefsNow(); screenSeen = screenNow()
+        prefsSeen = prefsNow(); screenSeen = screenNow(); innerSeen = isInner
         layout = Layout(this)
         span = Prefs.span(this)
         host = Widgets.host(this)
@@ -123,7 +143,7 @@ class HomeActivity : Activity() {
         Prefs.of(this).unregisterOnSharedPreferenceChangeListener(onPrefs); main.removeCallbacks(sync) }
     override fun onResume() {
         super.onResume()
-        visible = true; Apps.start(this); TaskbarService.instance?.homeChanged()
+        visible = true; covered = drawerOpen || edit != null; Apps.start(this); TaskbarService.instance?.homeChanged()
         catchUp()
         if (Widgets.borrowed) { Widgets.borrowed = false; renderBar() }
     }
@@ -142,9 +162,10 @@ class HomeActivity : Activity() {
         }
     }
     private fun rebuild() {
-        val folded = screenNow() != screenSeen; val at = page
-        prefsSeen = prefsNow(); screenSeen = screenNow()
-        popup?.dismiss(); closeFrame(); closeEdit(); folderPanel = null; drawerOpen = false; splitWith = null
+        // Unfolding starts at the default page. Turning the phone stays where it was.
+        val folded = isInner != innerSeen; val at = page
+        prefsSeen = prefsNow(); screenSeen = screenNow(); innerSeen = isInner
+        popup?.dismiss(); closeFrame(); closeEdit(); folderPanel = null; drawerOpen = false; splitWith = null; cover(false)
         pager.adapter = null; drawer.animate().cancel()
         layout = Layout(this); span = Prefs.span(this)
         build(); Apps.start(this); appsChanged()
@@ -235,7 +256,7 @@ class HomeActivity : Activity() {
         }
         if (Prefs.searchBar(this) != "off") column.addView(searchBar(),
             LinearLayout.LayoutParams(if (isInner) dp(460 * Prefs.homeScale(this)) else -1, dp(if (isInner) 50 else 54)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL; val m = dp(18) + if (isInner) 0 else side; setMargins(m, dp(4), m, dp(10))
+                gravity = Gravity.CENTER_HORIZONTAL; val m = dp(18) + if (isInner) 0 else side; setMargins(m, dp(4), m, dp(if (Prefs.dockLook(this@HomeActivity) == "off") 24 else 10))
             })
         // Last, so it sits at the bottom edge where the taskbar shows in other apps.
         column.addView(bar, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; if (!Prefs.twoBars(this@HomeActivity)) bottomMargin = dp(8) })
@@ -416,7 +437,7 @@ class HomeActivity : Activity() {
             (v as WidgetView).onLong = { itemMenu(v.whole, i) }
             v.tag = i; live[id] = java.lang.ref.WeakReference(v)
             v.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> v.tellSize() }
-        }.let { if (i.page >= 0 && Keep.on(this, id)) Keep.Box(this, it) else it }
+        }.let { if (i.page >= 0 && Keep.on(this, id)) Keep.Box(this, it) else fitted(it, i) }
     }
 
     private fun itemView(i: Item, inDock: Boolean): View? = when (i.type) {
@@ -451,15 +472,16 @@ class HomeActivity : Activity() {
     }
 
     private fun folderTile(i: Item): View {
-        lateinit var tile: FolderTile
+        lateinit var tile: View
         // Holding any part of it holds the folder. Single apps are moved from the open folder.
         fun hold(v: View) = v.setOnLongClickListener { itemMenu(tile, i); trackDrag(v, i, null, false, tile); true }
-        tile = FolderTile(this, i.apps.toList(), dp(Prefs.tileIcon(this)),
+        val inside = FolderTile(this, i.apps.toList(), dp(Prefs.tileIcon(this)),
             app = { a, v -> v.setOnClickListener { Apps.launch(this, a, v) }; hold(v) },
             more = { v -> v.setOnClickListener { openFolder(i) }; hold(v) })
-        tile.contentDescription = i.title.ifEmpty { "Folder" }
-        tile.setOnClickListener { openFolder(i) }
-        hold(tile)
+        inside.contentDescription = i.title.ifEmpty { "Folder" }
+        inside.setOnClickListener { openFolder(i) }
+        hold(inside)
+        tile = fitted(inside, i)
         return tile
     }
 
@@ -662,7 +684,7 @@ class HomeActivity : Activity() {
     /** Opens the widget's own settings again. */
     private fun reconfigure(id: Int) {
         (live[id]?.get() as? WidgetView)?.takeIf { it.width > 0 }?.let { v ->
-            val d = resources.displayMetrics.density; WidgetSize.tell(this, id, v.width / d, v.height / d, v.whole !== v)
+            val d = resources.displayMetrics.density; WidgetSize.tell(this, id, v.width / d, v.height / d, v.kept)
         }
         if (runCatching { host.startAppWidgetConfigureActivityForResult(this, id, 0, REQ_AGAIN, mayStart()) }.isFailure)
             Toast.makeText(this, "This widget's settings can't be opened from here", Toast.LENGTH_SHORT).show()
@@ -900,7 +922,10 @@ class HomeActivity : Activity() {
         }
     }
 
+    private fun cover(on: Boolean) { if (covered != on) { covered = on; TaskbarService.instance?.homeChanged() } }
+
     private fun openDrawer() {
+        cover(true)
         if (!drawerOpen && splitWith == null && Prefs.of(this).getBoolean("auto_keys", false)) drawer.showKeyboard()
         if (!drawerOpen && drawer.visibility != View.VISIBLE) { drawer.translationY = root.height.toFloat(); drawer.visibility = View.VISIBLE }
         drawerOpen = true
@@ -910,7 +935,7 @@ class HomeActivity : Activity() {
 
     private fun closeDrawer(animate: Boolean) {
         if (drawer.visibility != View.VISIBLE) return
-        drawerOpen = false
+        drawerOpen = false; cover(false)
         splitWith = null; drawer.prompt(null)
         val done = Runnable { drawer.visibility = View.INVISIBLE; drawer.reset() }
         drawer.animate().cancel(); column.animate().cancel()
@@ -951,7 +976,7 @@ class HomeActivity : Activity() {
             ?: span(info).let { (w, h) -> android.graphics.RectF(0f, 0f, w.toFloat(), h.toFloat()) }
         val g = gridAt(page)
         val w = r.width() * (g?.cellW ?: dp(80).toFloat()) / d; val h = r.height() * (g?.cellH ?: dp(90).toFloat()) / d
-        val k = if (Keep.usual(info)) Keep.zoom(w, h) else 1f
+        val k = if (Keep.usual(info)) Keep.zoom(w, h) else shrink(g?.height?.toFloat() ?: 0f)
         return SizeF(w / k, h / k)
     }
 
@@ -995,11 +1020,12 @@ class HomeActivity : Activity() {
         var onLong: (() -> Unit)? = null
         /** This, or the box that enlarges it. */
         val whole: View get() = parent as? Keep.Box ?: this
+        val kept get() = (parent as? Keep.Box)?.keeps == true
         private var lastSize: SizeF? = null
         fun tellSize() {
             val d = resources.displayMetrics.density
             val s = SizeF(width / d, height / d)
-            if (lastSize != s && s.width > 0) { lastSize = s; WidgetSize.tell(context, appWidgetId, s.width, s.height, whole !== this) }
+            if (lastSize != s && s.width > 0) { lastSize = s; WidgetSize.tell(context, appWidgetId, s.width, s.height, kept) }
         }
         private var fired = false
         private var x0 = 0f; private var y0 = 0f
@@ -1183,9 +1209,10 @@ class HomeActivity : Activity() {
 
     private fun openEdit() {
         if (edit != null) return
+        cover(true)
         root.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
         val settings = { page: String -> startActivity(Intent(this, SettingsActivity::class.java).putExtra("page", page)) }
-        edit = HomeEdit(this, layout, page, live = { live[it]?.get() }, shape = { (pager.width - 2 * side) / span to pager.height - above },
+        edit = HomeEdit(this, layout, page, live = { live[it]?.get() }, shape = { (pager.width - 2 * side) / span to pager.height - above }, shrink = { shrink((pager.height - above).toFloat()) },
             onOpen = { p -> closeEdit(); pager.scrollToPosition(p / span) },
             onSwap = { a, b -> layout.swapPages(a, b); commit() },
             onRemove = { p ->
@@ -1212,7 +1239,7 @@ class HomeActivity : Activity() {
 
     private fun closeEdit() {
         val e = edit ?: return
-        edit = null
+        edit = null; cover(false)
         e.isEnabled = false
         e.zoom.animate().scaleX(1.35f).scaleY(1.35f).setDuration(180).start()
         e.animate().alpha(0f).setDuration(160).withEndAction { root.removeView(e) }.start()
@@ -1221,6 +1248,8 @@ class HomeActivity : Activity() {
 
     companion object {
         var visible = false; private set
+        /** The app list or the page editor is open, which leaves no place for the taskbar. */
+        var covered = false; private set
         /** Blur alone draws nothing until something else changes on screen, so it comes with a trace of dimming. */
         private const val BLUR = android.view.WindowManager.LayoutParams.FLAG_BLUR_BEHIND or android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND
         private const val REQ_BIND = 1

@@ -116,7 +116,11 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
     fun homeChanged() {
         if (!::wm.isInitialized) return
         typing = false
-        if (HomeActivity.visible) { cancelPending(); hideBar(); dropStrip() }
+        if (HomeActivity.visible) {
+            cancelPending(); hideBar()
+            // The dock stands in for the taskbar at home, unless it is hidden or the taskbar is wanted as well.
+            if (Prefs.homeBar(ctx) && !HomeActivity.covered && Prefs.taskbarHere(ctx) && !locked) addStrip() else dropStrip()
+        }
         else if (Prefs.taskbarHere(ctx) && !locked && !(onHome && !Prefs.of(this).getBoolean("bar_on_home", true))) addStrip() else dropStrip()
     }
 

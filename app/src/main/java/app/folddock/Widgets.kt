@@ -47,7 +47,8 @@ object Keep {
     fun zoom(w: Float, h: Float) = (minOf(w, h) / SHORT).coerceAtLeast(0.1f)
 
     @android.annotation.SuppressLint("ViewConstructor")
-    class Box(c: Context, val inside: View) : android.widget.FrameLayout(c) {
+    /** Lays [inside] out at its size divided by [zoom], which is given the place's size in dp, and enlarges or shrinks the result to fill it. */
+    class Box(c: Context, val inside: View, val keeps: Boolean = true, private val zoom: (Float, Float) -> Float = ::zoom) : android.widget.FrameLayout(c) {
         init { addView(inside, LayoutParams(-1, -1)) }
         override fun onMeasure(ws: Int, hs: Int) {
             val w = MeasureSpec.getSize(ws); val h = MeasureSpec.getSize(hs); val d = resources.displayMetrics.density

@@ -1,8 +1,4 @@
-- Choose an icon for each app section, from 36
-- Pick the icon while making a new section, or change it later in Settings, App sections
-- Folders in the app drawer: hold an app and tap Folder, or select several. They stay in a row above your apps
-- Sort apps from the drawer's menu, including most used first
-- The drawer shows about eight section icons at a time, and the rest scroll
-- The inner home screen is smaller, with margins like Samsung's. Change it in Settings, Home screen, Size
-- Hold and drag an app inside an open folder to rearrange it. Drag it out to move it to the home screen
-- Samsung camera widgets keep their shape at any size. For other widgets, hold one and choose Keep its shape
+- The dock and the taskbar on the home screen now have separate settings, so you can have either, both or neither. Settings, Home screen
+- With the dock hidden, swipe up from the bottom edge of the home screen to show the taskbar
+- Widgets and folders keep their look when the inner screen is turned sideways
+- Turning the phone stays on the page you were on

@@ -76,6 +76,8 @@ object Prefs {
     fun themed(c: Context) = of(c).getBoolean("themed", false)
     fun locked(c: Context) = of(c).getBoolean("locked", false)
     /** "clear" is bare icons, "bar" looks like the taskbar, "off" hides it. */
+    /** Whether the taskbar can be swiped up on this home screen: always, never, or only while the dock is hidden. */
+    fun homeBar(c: Context) = when (of(c).getString("home_bar", "dockless")) { "always" -> true; "never" -> false; else -> dockLook(c) == "off" }
     fun dockLook(c: Context) = of(c).getString("dock_look", if (of(c).getBoolean("show_dock", true)) "clear" else "off")!!
     /** Which searches the home screen offers: "both", "google", "apps" or "off". */
     fun searchBar(c: Context) = of(c).getString("search_bar", if (of(c).getBoolean("show_search", true)) "both" else "off")!!

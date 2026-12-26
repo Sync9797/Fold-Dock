@@ -25,6 +25,8 @@ class HomeEdit(
     /** The widget as last drawn on its page, if it has been. */
     private val live: (Int) -> View?,
     private val shape: () -> Pair<Int, Int>,
+    /** How much enlarged folders are shrunk on the real page. */
+    private val shrink: () -> Float,
     private val onOpen: (Int) -> Unit, private val onSwap: (Int, Int) -> Unit, private val onRemove: (Int) -> Unit, private val onAdd: () -> Unit,
     private val onClose: () -> Unit, actions: List<Act>,
 ) : LinearLayout(c) {
@@ -136,7 +138,7 @@ class HomeEdit(
         }
         /** An enlarged folder, the way [FolderTile] lays it out. */
         private fun folder(c: Canvas, i: Item, r: RectF, k: Float) {
-            val d = resources.displayMetrics.density * k
+            val d = resources.displayMetrics.density * k * shrink()
             r.inset(FolderTile.EDGE * d, FolderTile.EDGE * d)
             p.color = FolderTile.color(context); c.drawRoundRect(r, 26 * d, 26 * d, p); p.color = -1
             r.inset(FolderTile.PAD * d, FolderTile.PAD * d)
