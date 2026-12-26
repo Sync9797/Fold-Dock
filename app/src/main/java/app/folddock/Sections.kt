@@ -5,11 +5,16 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.provider.MediaStore
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.GridLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import org.json.JSONArray
 import org.json.JSONObject
 
 /** One drawer section. The id never changes, so renaming keeps its apps. */
-class Section(val id: String, var name: String, var on: Boolean = true)
+class Section(val id: String, var name: String, var on: Boolean = true, var icon: String? = null)
 
 object Sections {
     /** id, name, then words that point to it. Whole words match names and package names; phrases match names. */
@@ -66,22 +71,30 @@ object Sections {
         val out = mutableListOf<Section>()
         runCatching {
             val a = JSONArray(Prefs.of(c).getString("sections", "[]"))
-            for (i in 0 until a.length()) a.getJSONObject(i).let { out += Section(it.getString("id"), it.getString("n"), it.optBoolean("on", true)) }
+            for (i in 0 until a.length()) a.getJSONObject(i).let { out += Section(it.getString("id"), it.getString("n"), it.optBoolean("on", true), it.optString("ic").ifEmpty { null }) }
         }
         built.forEach { b -> if (out.none { it.id == b.id }) out += Section(b.id, b.name) }
         return out
     }
 
     fun save(c: Context, l: List<Section>) = Prefs.of(c).edit().putString("sections",
-        JSONArray(l.map { JSONObject().put("id", it.id).put("n", it.name).put("on", it.on) }).toString()).apply()
+        JSONArray(l.map { JSONObject().put("id", it.id).put("n", it.name).put("on", it.on).putOpt("ic", it.icon) }).toString()).apply()
 
-    fun icon(id: String?) = when (id) {
-        null -> R.drawable.sec_all; "talk" -> R.drawable.sec_talk; "social" -> R.drawable.sec_social; "web" -> R.drawable.sec_web
-        "ai" -> R.drawable.sec_ai; "work" -> R.drawable.sec_work; "money" -> R.drawable.sec_money; "shop" -> R.drawable.sec_shop
-        "food" -> R.drawable.sec_food; "travel" -> R.drawable.sec_travel; "music" -> R.drawable.sec_music; "video" -> R.drawable.sec_video
-        "photo" -> R.drawable.sec_photo; "games" -> R.drawable.sec_games; "health" -> R.drawable.sec_health; "news" -> R.drawable.sec_news
-        "learn" -> R.drawable.sec_learn; "home" -> R.drawable.sec_home; "tools" -> R.drawable.sec_tools; else -> R.drawable.sec_star
-    }
+    /** Every icon a section can have. The names are saved, so they must never change. */
+    val icons = linkedMapOf(
+        "talk" to R.drawable.sec_talk, "social" to R.drawable.sec_social, "web" to R.drawable.sec_web, "ai" to R.drawable.sec_ai,
+        "work" to R.drawable.sec_work, "money" to R.drawable.sec_money, "shop" to R.drawable.sec_shop, "food" to R.drawable.sec_food,
+        "travel" to R.drawable.sec_travel, "music" to R.drawable.sec_music, "video" to R.drawable.sec_video, "photo" to R.drawable.sec_photo,
+        "games" to R.drawable.sec_games, "health" to R.drawable.sec_health, "news" to R.drawable.sec_news, "learn" to R.drawable.sec_learn,
+        "home" to R.drawable.sec_home, "tools" to R.drawable.sec_tools, "star" to R.drawable.sec_star, "bell" to R.drawable.pick_bell,
+        "person" to R.drawable.pick_person, "clock" to R.drawable.pick_clock, "bolt" to R.drawable.pick_bolt, "moon" to R.drawable.pick_moon,
+        "sun" to R.drawable.pick_sun, "cloud" to R.drawable.pick_cloud, "leaf" to R.drawable.pick_leaf, "paw" to R.drawable.pick_paw,
+        "car" to R.drawable.pick_car, "coffee" to R.drawable.pick_coffee, "gift" to R.drawable.pick_gift, "flag" to R.drawable.pick_flag,
+        "bookmark" to R.drawable.pick_bookmark, "key" to R.drawable.pick_key, "lock" to R.drawable.pick_lock, "code" to R.drawable.pick_code)
+
+    /** The icon a section shows: the chosen one, else the one it came with, else a star. No section means all apps. */
+    fun icon(s: Section?) = if (s == null) R.drawable.sec_all else icons[iconName(s)] ?: R.drawable.sec_star
+    fun iconName(s: Section) = s.icon?.takeIf { it in icons } ?: s.id.takeIf { isBuilt(it) } ?: "star"
 
     fun isBuilt(id: String) = built.any { it.id == id }
 
@@ -152,4 +165,27 @@ object Sections {
             return score.maxByOrNull { it.value }?.key ?: "tools"
         }
     }
+}
+
+/** Icons to choose from, [rows] high and scrolling sideways, or six to a row when [rows] is 0. Tells [onPick] the name of the one tapped. */
+fun sectionIcons(c: Context, now: String, rows: Int, onPick: (String) -> Unit): ViewGroup {
+    val pal = Palette(c); val d = c.resources.displayMetrics.density
+    val across = if (rows == 0) 6 else (Sections.icons.size + rows - 1) / rows
+    val grid = GridLayout(c).apply { columnCount = across }
+    var chosen = now
+    fun paint() = Sections.icons.keys.forEachIndexed { i, k ->
+        (grid.getChildAt(i) as ImageView).apply {
+            isSelected = k == chosen
+            background = rounded(if (isSelected) pal.accent else 0, 14 * d); setColorFilter(if (isSelected) pal.surface else pal.text)
+        }
+    }
+    Sections.icons.forEach { (k, r) ->
+        grid.addView(ImageView(c).apply {
+            setImageResource(r); contentDescription = "$k icon"; val p = (11 * d).toInt(); setPadding(p, p, p, p)
+            setOnClickListener { chosen = k; paint(); onPick(k) }
+        }, ViewGroup.LayoutParams((48 * d).toInt(), (48 * d).toInt()))
+    }
+    paint()
+    return if (rows == 0) FrameLayout(c).apply { addView(grid, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER_HORIZONTAL)) }
+        else HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(grid) }
 }

@@ -532,7 +532,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         lateinit var drawer: DrawerView
         val frame = object : FrameLayout(ctx) {
             override fun dispatchKeyEvent(e: KeyEvent): Boolean {
-                if (e.keyCode == KeyEvent.KEYCODE_BACK) { if (e.action == KeyEvent.ACTION_UP) hidePanel(); return true }
+                if (e.keyCode == KeyEvent.KEYCODE_BACK) { if (e.action == KeyEvent.ACTION_UP) goBack(); return true }
                 return super.dispatchKeyEvent(e)
             }
             override fun dispatchTouchEvent(e: MotionEvent): Boolean {
@@ -544,9 +544,17 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
                 return super.dispatchTouchEvent(e)
             }
             var open: View? = null
+            private var backAt = 0L
+            /** One press can arrive both as a key and as a back gesture. */
+            private fun goBack() {
+                val now = android.os.SystemClock.uptimeMillis()
+                if (now - backAt < 250) return
+                backAt = now
+                if (!drawer.closeFolder()) hidePanel()
+            }
             override fun onAttachedToWindow() {
                 super.onAttachedToWindow()
-                findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(0) { hidePanel() }
+                findOnBackInvokedDispatcher()?.registerOnBackInvokedCallback(0) { goBack() }
             }
         }
         frame.setBackgroundColor(0x66000000)

@@ -77,6 +77,13 @@ class DrawerView(
     private val tabs = LinearLayout(c)
     private var tab: String? = last
     private val list = RecyclerView(c)
+    /** Folders, in a row that stays put above the apps. */
+    private val shelf = HorizontalScrollView(c)
+    private var folders: List<DrawerFolder> = emptyList()
+    private var open: FrameLayout? = null
+    /** The apps of the folder that is open. */
+    var grid: SortGrid? = null; private set
+    private var opened: DrawerFolder? = null
     private val adapter: RecyclerView.Adapter<RecyclerView.ViewHolder> = if (paged) PagesAdapter() else AppsAdapter()
     private val observer: () -> Unit = { refresh() }
 
@@ -126,11 +133,16 @@ class DrawerView(
                 chip("YouTube") { page("https://www.youtube.com/results?search_query=${q(it)}") }
             })
         }
+        shelf.apply {
+            isHorizontalScrollBarEnabled = false; isFillViewport = true; visibility = GONE; setPadding(dp(10), 0, dp(10), 0); clipToPadding = false
+            addView(LinearLayout(c).apply { gravity = if (thumb) android.view.Gravity.END else android.view.Gravity.START })
+        }
         if (!thumb) {
             addView(beyond)
             addView(none)
             tabs.setPadding(dp(16), 0, dp(16), dp(8))
             addView(HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(tabs) })
+            addView(shelf, LayoutParams(-1, dp(98)))
         }
         if (paged) {
             list.layoutManager = LinearLayoutManager(c, RecyclerView.HORIZONTAL, false)
@@ -139,9 +151,8 @@ class DrawerView(
                 override fun onScrolled(r: RecyclerView, dx: Int, dy: Int) { showPage() }
             })
             // Fit as many rows as the height allows.
-            (if (thumb) room else list).addOnLayoutChangeListener { _, _, t, _, b, _, _, _, _ ->
-                val n = ((b - t - if (thumb) dp(64 + 24) else 0) / dp(96)).coerceAtLeast(1)
-                if (n != pageRows) { pageRows = n; list.post { refresh() } }
+            (if (thumb) room else list).addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+                if (rowsThatFit() != pageRows) list.post { refresh() }
             }
         } else {
             val lm = GridLayoutManager(c, cols, RecyclerView.VERTICAL, thumb)
@@ -164,7 +175,9 @@ class DrawerView(
     override fun onAttachedToWindow() { super.onAttachedToWindow(); Apps.observe(observer); refresh() }
     override fun onDetachedFromWindow() { Apps.unobserve(observer); super.onDetachedFromWindow() }
 
-    fun reset() { tab = last; picked = null; searching = false; if (search.text.isNotEmpty()) search.setText(""); list.scrollToPosition(0); hideKeyboard(); refresh() }
+    private fun rowsThatFit() = ((if (thumb) room.height - dp(64 + 24) - (if (shelf.visibility == VISIBLE) dp(98) else 0) else list.height) / dp(96)).coerceAtLeast(1)
+
+    fun reset() { closeFolder(); tab = last; picked = null; searching = false; if (search.text.isNotEmpty()) search.setText(""); list.scrollToPosition(0); hideKeyboard(); refresh() }
     /** Says what the next tap is for, or null for the usual text. */
     fun prompt(s: String?) { search.hint = s ?: "Search apps"; asked = s; refresh() }
     private var asked: String? = null
@@ -190,9 +203,13 @@ class DrawerView(
             // The panel over other apps can't show the dialogs this needs.
             if (overWallpaper) b(R.drawable.act_select, "Select apps") { if (selecting) select(null) else { picked = LinkedHashSet(); refresh() } }
             b(R.drawable.sec_more, "More options") { v ->
-                PopupMenu(context, v).apply {
+                PopupMenu(context, v, android.view.Gravity.END).apply {
                     val t = tab
                     if (t != null) menu.add("Edit this section").setOnMenuItemClickListener { settings("section:$t"); true }
+                    menu.add("Sort apps").setOnMenuItemClickListener { sortCard(); true }
+                    if (overWallpaper) menu.add("New folder").setOnMenuItemClickListener {
+                        chooseApps("Apps in the folder", emptySet()) { newFolder(it) }; true
+                    }
                     menu.add("All sections").setOnMenuItemClickListener { settings("sections"); true }
                     menu.add("Drawer settings").setOnMenuItemClickListener { settings("drawer"); true }
                 }.show()
@@ -200,6 +217,7 @@ class DrawerView(
         }
         body.addView(head, LayoutParams(-1, dp(64)))
         body.addView(beyond); body.addView(none)
+        body.addView(shelf, LayoutParams(-1, dp(98)))
         body.addView(list, LayoutParams(-1, -2))
         if (paged) body.addView(dots, LayoutParams(-1, dp(24)))
         // Only as tall as its apps, so a short section sits at the bottom.
@@ -226,8 +244,8 @@ class DrawerView(
                 addView(TextView(context).apply { text = name; textSize = 11f; setTextColor(pal.text); maxLines = 1; gravity = android.view.Gravity.CENTER; setPadding(0, dp(3), 0, 0) })
                 setOnClickListener { val l = picked.orEmpty().mapNotNull { Apps[it] }; if (l.isNotEmpty()) go(l) }
             }, LayoutParams(0, -1, 1f))
-            b(R.drawable.act_section, "Move") { l -> pickSection(l) }
-            b(R.drawable.act_newsec, "New section") { l -> newSection(l) }
+            b(R.drawable.act_folder, "Folder") { l -> toFolder(l) }
+            b(R.drawable.act_section, "Section") { l -> pickSection(l) }
             if (overWallpaper) b(R.drawable.act_add, "Home") { l -> picked = null; onAddHome?.invoke(l) }
             b(R.drawable.act_hide, "Hide") { l -> l.forEach { Apps.hide(context, it.key) }; finish("Hid ${apps(l.size)}. They're under Privacy and data") }
             addView(ImageView(context).apply {
@@ -256,16 +274,168 @@ class DrawerView(
     }
     private fun newSection(l: List<AppInfo>) {
         val e = EditText(context).apply { hint = "Name"; setSingleLine(); inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS }
-        val box = FrameLayout(context).apply { setPadding(dp(22), dp(8), dp(22), 0); addView(e) }
+        var icon = "star"
+        val box = LinearLayout(context).apply {
+            orientation = VERTICAL; setPadding(dp(22), dp(8), dp(22), 0); addView(e, LayoutParams(-1, -2))
+            addView(sectionIcons(context, icon, 2) { icon = it }, LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        }
         android.app.AlertDialog.Builder(context).setTitle("New section for ${apps(l.size)}").setView(box).setNegativeButton("Cancel", null)
             .setPositiveButton("Create") { _, _ ->
                 val name = e.text.toString().trim()
                 if (name.isNotEmpty()) {
-                    val s = Section("my_${System.currentTimeMillis()}", name)
+                    val s = Section("my_${System.currentTimeMillis()}", name, icon = icon)
                     Sections.save(context, listOf(s) + Sections.list(context)); tab = s.id; move(l, s)
                 }
             }.show()
         e.requestFocus()
+    }
+
+    // ---- Folders ----
+
+    val folderOpen get() = open != null
+    private fun inside(f: DrawerFolder) = Apps.hidden(context).let { h -> f.apps.mapNotNull { Apps[it] }.filter { it.key !in h } }
+    private fun changed() { onBatch(); refresh() }
+
+    private fun ask(title: String, now: String, then: (String) -> Unit) {
+        val e = EditText(context).apply { hint = "Folder"; setText(now); setSingleLine(); setSelection(text.length)
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS }
+        val box = FrameLayout(context).apply { setPadding(dp(22), dp(8), dp(22), 0); addView(e) }
+        android.app.AlertDialog.Builder(context).setTitle(title).setView(box).setNegativeButton("Cancel", null)
+            .setPositiveButton("OK") { _, _ -> then(e.text.toString().trim().ifEmpty { "Folder" }) }.show()
+        e.requestFocus()
+    }
+    private fun chooseApps(title: String, ticked: Set<String>, then: (List<AppInfo>) -> Unit) {
+        val from = Apps.visible(context).sortedBy { it.key !in ticked }
+        val on = BooleanArray(from.size) { from[it].key in ticked }
+        android.app.AlertDialog.Builder(context).setTitle(title)
+            .setMultiChoiceItems(from.map { it.label }.toTypedArray(), on) { _, i, v -> on[i] = v }.setNegativeButton("Cancel", null)
+            .setPositiveButton("Done") { _, _ -> from.filterIndexed { i, _ -> on[i] }.let { if (it.isNotEmpty()) then(it) } }.show()
+    }
+    private fun newFolder(l: List<AppInfo>) = ask("New folder for ${apps(l.size)}", "") { n ->
+        DrawerFolders.fill(context, DrawerFolders.list(context), DrawerFolder(n, mutableListOf()), l.map { it.key })
+        finish("Folders are at the top of your apps")
+    }
+    private fun addTo(all: List<DrawerFolder>, f: DrawerFolder, l: List<AppInfo>) {
+        DrawerFolders.fill(context, all, f, (f.apps + l.map { it.key }).distinct())
+        finish("Added ${apps(l.size)} to ${f.name}")
+    }
+    /** Puts apps in a new folder, or in one that is there already. */
+    fun toFolder(l: List<AppInfo>) {
+        val all = DrawerFolders.list(context)
+        if (all.isEmpty()) { newFolder(l); return }
+        android.app.AlertDialog.Builder(context).setTitle("Put ${apps(l.size)} in")
+            .setItems((listOf("+ New folder") + all.map { it.name }).toTypedArray()) { _, i -> if (i == 0) newFolder(l) else addTo(all, all[i - 1], l) }.show()
+    }
+    fun takeOut(a: AppInfo) {
+        closeFolder()
+        DrawerFolders.save(context, DrawerFolders.list(context).onEach { it.apps -= a.key }); changed()
+    }
+
+    private fun drawShelf(show: List<DrawerFolder>) {
+        val row = shelf.getChildAt(0) as LinearLayout
+        row.removeAllViews()
+        shelf.visibility = if (show.isEmpty()) GONE else VISIBLE
+        val wide = (if (width > 0) width else resources.displayMetrics.widthPixels) - dp(20)
+        // When there are more than fit, half of the next one shows that the row scrolls.
+        val cell = if (show.size > cols) (wide / (cols + 0.5f)).toInt() else wide / cols
+        show.forEach { f ->
+            val apps = inside(f)
+            row.addView(icon().apply {
+                bind(f.name, folderBitmap(context, apps.map { it.key }), apps.any { it.pkg in Apps.dotted })
+                contentDescription = "${f.name} folder"
+                setOnClickListener {
+                    val l = this@DrawerView.picked?.mapNotNull { Apps[it] }
+                    if (l == null) openFolder(f) else if (l.isNotEmpty()) addTo(folders, f, l)
+                }
+                // The panel over other apps can't show the dialogs these need.
+                if (overWallpaper) setOnLongClickListener { folderMenu(this, f); true }
+            }, LayoutParams(cell, dp(98)))
+        }
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); if (w != ow) post { refresh() } }
+
+    private fun folderMenu(v: View, f: DrawerFolder) = PopupMenu(context, v, android.view.Gravity.END).apply {
+        menu.add("Rename").setOnMenuItemClickListener { ask("Rename folder", f.name) { f.name = it; DrawerFolders.save(context, folders); changed() }; true }
+        menu.add("Choose apps").setOnMenuItemClickListener { choose(f); true }
+        menu.add("Remove folder").setOnMenuItemClickListener { DrawerFolders.save(context, folders.filter { it !== f }); changed(); true }
+    }.show()
+    private fun choose(f: DrawerFolder) = chooseApps("Apps in ${f.name}", f.apps.toSet()) { l ->
+        // Hidden apps aren't offered, so they stay.
+        val unseen = f.apps - inside(f).map { it.key }.toSet()
+        DrawerFolders.fill(context, folders, f, l.map { it.key } + unseen); changed()
+    }
+
+    /** Opens over the drawer, inside the same window, so holding and dragging apps works as it does in the list. */
+    private fun openFolder(f: DrawerFolder) {
+        val over = parent as? FrameLayout ?: return
+        closeFolder(); hideKeyboard()
+        val apps = inside(f); val n = apps.size
+        val most = ((width - dp(60)) / dp(78)).coerceAtLeast(1)
+        val across = (Prefs.folderCols(context).takeIf { it > 0 } ?: Math.ceil(Math.sqrt(n.toDouble())).toInt().coerceIn(2, 4)).coerceAtMost(most)
+        val grid = SortGrid(context, across)
+        apps.forEach { a ->
+            val v = icon()
+            v.bind(a.label, a.icon, a.pkg in Apps.dotted, Apps.counts[a.pkg] ?: 0)
+            v.setOnClickListener { onLaunch(a, v); closeFolder() }
+            v.setOnLongClickListener { onLong(a, v); true }
+            grid.add(a.key, v)
+        }
+        val card = LinearLayout(context).apply {
+            orientation = VERTICAL; isClickable = true; gravity = android.view.Gravity.CENTER_HORIZONTAL
+            background = rounded(pal.surface, dp(32).toFloat()); setPadding(dp(14), dp(10), dp(14), dp(14))
+            addView(FrameLayout(context).apply {
+                addView(TextView(context).apply { text = f.name; textSize = 18f; setTextColor(pal.text); gravity = android.view.Gravity.CENTER
+                    maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END; setPadding(dp(44), 0, dp(44), 0) }, FrameLayout.LayoutParams(-1, -1))
+                if (overWallpaper) addView(ImageView(context).apply {
+                    setImageResource(R.drawable.act_plus); setColorFilter(pal.text); contentDescription = "Choose apps"; setPadding(dp(12), dp(12), dp(12), dp(12))
+                    setOnClickListener { closeFolder(); choose(f) }
+                }, FrameLayout.LayoutParams(dp(48), dp(48), android.view.Gravity.END))
+            }, LayoutParams(across * dp(78), dp(48)))
+            addView(android.widget.ScrollView(context).apply { addView(grid) }, LayoutParams(-2, if (n > across * 4) dp(98 * 4) else -2))
+        }
+        show(over, card)
+        grid.card = card; this.grid = grid; opened = f
+    }
+
+    /** Keeps the order the open folder was dragged into. */
+    fun keepOrder() {
+        val f = opened ?: return; val keys = grid?.keys ?: return
+        val all = DrawerFolders.list(context)
+        val it = all.firstOrNull { it.name == f.name && it.apps.toSet() == f.apps.toSet() } ?: return
+        val order = keys + (it.apps - keys.toSet())
+        it.apps.clear(); it.apps += order
+        DrawerFolders.save(context, all); changed()
+    }
+
+    private fun sortCard() {
+        val over = parent as? FrameLayout ?: return
+        val now = Prefs.sort(context)
+        show(over, menuView(context, Prefs.sorts.map { (k, s) -> (if (k == now) "$s  ✓" else s) to {
+            closeFolder(); Prefs.of(context).edit().putString("sort", k).apply(); list.scrollToPosition(0); changed()
+        } }))
+    }
+
+    /** Lays [card] over the drawer. [closeFolder] takes it away. */
+    private fun show(over: FrameLayout, card: View) {
+        closeFolder()
+        open = FrameLayout(context).apply {
+            setBackgroundColor(0x66000000); elevation = dp(2).toFloat(); setOnClickListener { closeFolder() }
+            addView(card, FrameLayout.LayoutParams(-2, -2, android.view.Gravity.CENTER))
+            over.addView(this, FrameLayout.LayoutParams(-1, -1))
+        }
+        card.scaleX = 0.85f; card.scaleY = 0.85f; card.alpha = 0f
+        card.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(160).start()
+    }
+
+    /** True if one was open. */
+    fun closeFolder(): Boolean {
+        val p = open ?: return false
+        open = null; grid = null; opened = null
+        // Detached a beat later, because a drag may still be starting from a view inside it.
+        p.visibility = INVISIBLE
+        p.post { (p.parent as? ViewGroup)?.removeView(p) }
+        return true
     }
 
     private fun go(i: Intent) { runCatching { context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }; onLeave() }
@@ -319,8 +489,13 @@ class DrawerView(
         name.visibility = if (searching) GONE else VISIBLE
         if (thumb) search.visibility = if (searching) VISIBLE else GONE
         drawTabs(q.isEmpty() && !searching && Prefs.of(context).getBoolean("categories", true))
+        folders = DrawerFolders.list(context)
+        // A section shows the folders holding any of its apps.
+        drawShelf(if (q.isNotEmpty() || searching) emptyList() else folders.filter { f -> inside(f).any { tab == null || section(it) == tab } })
+        if (paged && (if (thumb) room else list).height > 0) pageRows = rowsThatFit()
         if (q.isEmpty()) {
-            shown = Apps.sorted(context).filter { tab == null || section(it) == tab }
+            val away = if (searching) emptySet() else folders.flatMap { it.apps }.toSet()
+            shown = Apps.sorted(context).filter { it.key !in away && (tab == null || section(it) == tab) }
             val top = if (tab == null && !paged && Prefs.sort(context) != "used") Apps.mostUsed(context, cols) else emptyList()
             entries = if (top.isEmpty()) emptyList() else if (Prefs.sort(context) == "category") top else top + ""
             entries = entries + if (tab == null && !paged && Prefs.sort(context) == "category")
@@ -346,7 +521,7 @@ class DrawerView(
         none.text = if (sum != null) "= $sum   ·   tap to copy" else "Search the web for “$q”"
         if (thumb && !paged) entries = fromBottom(entries)
         if (thumb && paged) list.layoutParams = list.layoutParams.apply {
-            height = ((shown.size + cols - 1) / cols).coerceIn(1, pageRows) * dp(96)
+            height = ((shown.size + cols - 1) / cols).coerceIn(if (shelf.visibility == VISIBLE) 0 else 1, pageRows) * dp(96)
         }
         adapter.notifyDataSetChanged()
         dots.count = adapter.itemCount
@@ -379,11 +554,14 @@ class DrawerView(
         tabIds = listOf(null) + sections.map { it.id }.filter { it in used }
         if (thumb) {
             val dotted = Apps.visible(context).filter { it.pkg in Apps.dotted }.map { section(it) }.toSet()
+            // Eight at a time, and half of the next to show that the row scrolls.
+            val wide = (if (width > 0) width else resources.displayMetrics.widthPixels) - dp(28)
+            val cell = if (tabIds.size > 8) (wide / 8.5f).toInt() else 0
             tabIds.forEach { t ->
                 tabs.addView(FrameLayout(context).apply {
-                    minimumWidth = dp(46); contentDescription = sections.firstOrNull { it.id == t }?.name ?: "All apps"
+                    contentDescription = sections.firstOrNull { it.id == t }?.name ?: "All apps"
                     isSelected = t == tab
-                    addView(ImageView(context).apply { setImageResource(Sections.icon(t)); setColorFilter(if (t == tab) pal.accent else pal.text) },
+                    addView(ImageView(context).apply { setImageResource(Sections.icon(sections.firstOrNull { it.id == t })); setColorFilter(if (t == tab) pal.accent else pal.text) },
                         FrameLayout.LayoutParams(dp(25), dp(25), android.view.Gravity.CENTER))
                     if (t in dotted) addView(View(context).apply { background = rounded(pal.accent, dp(5).toFloat()) },
                         FrameLayout.LayoutParams(dp(9), dp(9), android.view.Gravity.CENTER).apply { leftMargin = dp(12); bottomMargin = dp(12) })
@@ -391,8 +569,9 @@ class DrawerView(
                         FrameLayout.LayoutParams(dp(30), dp(4), android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(3) })
                     setOnClickListener { pick(t) }
                     if (t != null) setOnLongClickListener { settings("section:$t"); true }
-                }, LayoutParams(0, -1, 1f))
+                }, if (cell > 0) LayoutParams(cell, -1) else LayoutParams(0, -1, 1f))
             }
+            reveal()
             return
         }
         tabIds.forEach { t ->
@@ -403,6 +582,7 @@ class DrawerView(
                 setOnClickListener { pick(t) }
             }, LayoutParams(-2, -2).apply { marginEnd = dp(8) })
         }
+        reveal()
     }
 
     private var sections: List<Section> = emptyList()
@@ -412,8 +592,15 @@ class DrawerView(
 
     private fun pick(t: String?) {
         tab = t; last = t; list.scrollToPosition(0); refresh()
-        val at = tabIds.indexOf(t)
-        tabs.post { tabs.getChildAt(at)?.let { v -> (tabs.parent as HorizontalScrollView).smoothScrollTo(v.left - dp(60), 0) } }
+    }
+
+    private var revealed: String? = null
+    /** Brings the section just opened to the middle of the row. */
+    private fun reveal() {
+        if (tab == revealed) return
+        revealed = tab
+        val at = tabIds.indexOf(tab)
+        tabs.post { tabs.getChildAt(at)?.let { v -> (tabs.parent as HorizontalScrollView).let { it.smoothScrollTo(v.left - (it.width - v.width) / 2, 0) } } }
     }
 
     // Pulling down while the list is at the top closes the sheet.
@@ -436,7 +623,10 @@ class DrawerView(
                 val dy = e.rawY - downY
                 val dx = e.rawX - downX
                 val onList = downY > listTop() && downY < listTop() + list.height
-                if ((onList || thumb && downY < listTop()) && sideways(dx, dy)) return true
+                // A row of folders too long for the screen scrolls sideways itself.
+                val onShelf = shelf.visibility == VISIBLE && (shelf.canScrollHorizontally(1) || shelf.canScrollHorizontally(-1)) &&
+                    IntArray(2).also { shelf.getLocationOnScreen(it) }[1].let { downY > it && downY < it + shelf.height }
+                if (!onShelf && (onList || thumb && downY < listTop()) && sideways(dx, dy)) return true
                 if (dy > slop && dy > Math.abs(dx) && (!list.canScrollVertically(-1) || thumb && !onList)) {
                     pulling = true; downY = e.rawY; hideKeyboard(); return true
                 }

@@ -31,6 +31,39 @@ object Widgets {
     fun leave(c: Context, who: Any) { if (users.remove(who) && users.isEmpty()) runCatching { host(c).stopListening() } }
 }
 
+/**
+ * Some widgets only have certain looks at two cells by two. Samsung's camera ones lose their outline when larger.
+ * These are always told they are that small, and enlarged as a picture instead.
+ */
+object Keep {
+    /** The shorter side such a widget is given, in dp. Just under two cells. */
+    private const val SHORT = 165f
+    fun on(c: Context, id: Int): Boolean = Prefs.of(c).run { if (contains("own_keep_$id")) getBoolean("own_keep_$id", false) else usual(AppWidgetManager.getInstance(c).getAppWidgetInfo(id)) }
+    fun set(c: Context, id: Int, v: Boolean) = Prefs.of(c).edit().putBoolean("own_keep_$id", v).apply()
+    /** Whether it starts out on. */
+    fun usual(i: AppWidgetProviderInfo?) = i != null && (i.provider.packageName.startsWith("com.sec.") || i.provider.packageName.startsWith("com.samsung.")) &&
+        "camera" in i.provider.flattenToString().lowercase()
+    /** How much larger than its told size a widget [w] by [h] dp is drawn. */
+    fun zoom(w: Float, h: Float) = (minOf(w, h) / SHORT).coerceAtLeast(0.1f)
+
+    @android.annotation.SuppressLint("ViewConstructor")
+    class Box(c: Context, val inside: View) : android.widget.FrameLayout(c) {
+        init { addView(inside, LayoutParams(-1, -1)) }
+        override fun onMeasure(ws: Int, hs: Int) {
+            val w = MeasureSpec.getSize(ws); val h = MeasureSpec.getSize(hs); val d = resources.displayMetrics.density
+            val k = zoom(w / d, h / d)
+            setMeasuredDimension(w, h)
+            inside.measure(MeasureSpec.makeMeasureSpec((w / k).toInt(), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec((h / k).toInt(), MeasureSpec.EXACTLY))
+        }
+        override fun onLayout(ch: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            val w = inside.measuredWidth; val h = inside.measuredHeight
+            inside.layout(0, 0, w, h)
+            inside.pivotX = 0f; inside.pivotY = 0f
+            if (w > 0 && h > 0) { inside.scaleX = (r - l) / w.toFloat(); inside.scaleY = (b - t) / h.toFloat() }
+        }
+    }
+}
+
 /** Tells widgets how big they are. Said before a widget's settings open too, because those draw their preview from it. */
 object WidgetSize {
     /** About one cell of a phone's usual grid. FoldDock's cells are often smaller, so its own counts would mislead. */
@@ -45,8 +78,9 @@ object WidgetSize {
         down = names.filter { "ROW" in it.first }.map { it.second }.toSet() + "semAppWidgetRowSpan"
     }
 
-    /** What to tell [provider] about a place [w] by [h] dp. */
-    fun options(c: Context, provider: android.content.ComponentName?, w: Float, h: Float) = Bundle().apply {
+    /** What to tell [provider] about a place [w] by [h] dp. With [keep] it counts as two by two, or longer only if it clearly is. */
+    fun options(c: Context, provider: android.content.ComponentName?, w: Float, h: Float, keep: Boolean = false) = Bundle().apply {
+        fun cells(side: Float) = if (keep) 2 * Math.round(side / minOf(w, h)) else Math.round(side / CELL)
         val d = c.resources.displayMetrics.density
         val pad = AppWidgetHostView.getDefaultPaddingForWidget(c, provider, null)
         val s = android.util.SizeF((w - (pad.left + pad.right) / d).coerceAtLeast(1f), (h - (pad.top + pad.bottom) / d).coerceAtLeast(1f))
@@ -54,14 +88,14 @@ object WidgetSize {
         for (k in listOf(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)) putInt(k, s.height.toInt())
         putParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES, arrayListOf(s))
         putInt(AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY, AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN)
-        across.forEach { putInt(it, Math.round(w / CELL).coerceAtLeast(1)) }
-        down.forEach { putInt(it, Math.round(h / CELL).coerceAtLeast(1)) }
+        across.forEach { putInt(it, cells(w).coerceAtLeast(1)) }
+        down.forEach { putInt(it, cells(h).coerceAtLeast(1)) }
     }
 
     /** Each change wakes the widget's app, so nothing is sent twice. */
-    fun tell(c: Context, id: Int, w: Float, h: Float) {
+    fun tell(c: Context, id: Int, w: Float, h: Float, keep: Boolean = false) {
         val m = AppWidgetManager.getInstance(c)
-        val new = options(c, m.getAppWidgetInfo(id)?.provider, w, h)
+        val new = options(c, m.getAppWidgetInfo(id)?.provider, w, h, keep)
         val old = m.getAppWidgetOptions(id)
         @Suppress("DEPRECATION")
         if (new.keySet().any { new.get(it) != old.get(it) }) m.updateAppWidgetOptions(id, new)

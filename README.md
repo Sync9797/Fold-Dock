@@ -48,6 +48,8 @@ pop-up window (drop in the middle).
 | `AppEdit.kt` | Renaming an app or changing its icon |
 | `Sheet.kt` | The panel settings sit in |
 | `DrawerView.kt` | App list: scrolling or pages, tabs, search |
+| `DrawerFolders.kt` | Folders in the drawer, kept in a row above the apps |
+| `SortGrid.kt` | Rearranging apps inside an open folder |
 | `Sections.kt` | Drawer sections and the on-device sorter that fills them |
 | `WidgetStack.kt` | Several widgets in one spot, swiped sideways |
 | `AppMenu.kt` | The menu for holding an app: shortcuts and actions |

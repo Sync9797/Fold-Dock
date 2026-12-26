@@ -48,8 +48,8 @@ fun appMenuView(c: Context, a: AppInfo, acts: List<Act>, close: () -> Unit): Lin
             }, LinearLayout.LayoutParams(-1, -2))
         }
 
-        // Two short rows read better than one long one.
-        val per = if (acts.size <= 4) acts.size.coerceAtLeast(1) else (acts.size + 1) / 2
+        // A few short rows read better than one long one.
+        val per = if (acts.size <= 4) acts.size.coerceAtLeast(1) else if (acts.size > 8) 3 else (acts.size + 1) / 2
         addView(LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL; setBackgroundColor(pal.raised); setPadding(c.dp(6), c.dp(4), c.dp(6), c.dp(6))
             acts.chunked(per).forEach { line ->

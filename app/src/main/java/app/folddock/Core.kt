@@ -89,6 +89,7 @@ object Prefs {
     fun pack(c: Context) = of(c).getString("icon_pack", "")!!
     fun reshape(c: Context) = of(c).getBoolean("reshape", true)
     fun reshapePack(c: Context) = of(c).getBoolean("reshape_pack", false)
+    val sorts = linkedMapOf("az" to "A to Z", "za" to "Z to A", "used" to "Most used first", "new" to "Newest first", "category" to "Grouped by section")
     fun sort(c: Context) = of(c).getString("sort", "az")!!
     fun paged(c: Context) = of(c).getString("drawer", "vertical") == "pages"
     private fun canBlur(c: Context) = c.getSystemService(android.view.WindowManager::class.java).isCrossWindowBlurEnabled
@@ -102,6 +103,12 @@ object Prefs {
     fun drawerCols(c: Context) = of(c).getInt(if (c.isInner) "drawer_inner" else "drawer_cover", if (c.isInner) 7 else 4)
     fun gesture(c: Context, which: String) = of(c).getString("g_$which",
         when (which) { "double" -> "lock"; "down" -> "notifications"; else -> "none" })!!
+    /** How much of the screen the home page fills. The big screen gets wide margins, as on One UI. */
+    fun defScale(s: String) = if (s == "inner") 85 else 100
+    fun homeScale(c: Context) = (if (c.isInner) "inner" else "cover").let { of(c).getInt("scale_$it", defScale(it)) } / 100f
+    /** Icon sizes in dp: loose on a page, and inside an enlarged folder. */
+    fun homeIcon(c: Context) = 58 * iconScale(c) * homeScale(c)
+    fun tileIcon(c: Context) = 48 * iconScale(c) * homeScale(c)
     fun iconScale(c: Context) = of(c).getInt("icon_scale", 100) / 100f
     fun labels(c: Context) = of(c).getBoolean("labels", true)
     fun stripExtra(c: Context) = of(c).getInt("strip_extra", 16)

@@ -1,5 +1,8 @@
-- Widgets are told their real size before their settings open
-- The widget list shows apps; tap one to see its widgets, or search
-- Folders can be resized, and their apps open straight from the tile
-- Choose the default page when you pinch to zoom out
-- Updates arrive in FoldDock settings
+- Choose an icon for each app section, from 36
+- Pick the icon while making a new section, or change it later in Settings, App sections
+- Folders in the app drawer: hold an app and tap Folder, or select several. They stay in a row above your apps
+- Sort apps from the drawer's menu, including most used first
+- The drawer shows about eight section icons at a time, and the rest scroll
+- The inner home screen is smaller, with margins like Samsung's. Change it in Settings, Home screen, Size
+- Hold and drag an app inside an open folder to rearrange it. Drag it out to move it to the home screen
+- Samsung camera widgets keep their shape at any size. For other widgets, hold one and choose Keep its shape

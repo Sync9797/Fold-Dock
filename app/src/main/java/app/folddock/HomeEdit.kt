@@ -142,7 +142,7 @@ class HomeEdit(
             r.inset(FolderTile.PAD * d, FolderTile.PAD * d)
             val apps = i.apps.mapNotNull { Apps[it] }
             val (cols, rows) = folderGrid(apps.size, r.width() / d, r.height() / d)
-            val w = r.width() / cols; val h = r.height() / rows; val s = minOf(dp(58) * Prefs.iconScale(context) * k, w - 4 * d, h - 2 * d)
+            val w = r.width() / cols; val h = r.height() / rows; val s = minOf(Prefs.tileIcon(context) * d, w - 4 * d, h - 2 * d)
             apps.take(cols * rows).forEachIndexed { n, a ->
                 val x = r.left + (n % cols + 0.5f) * w; val y = r.top + (n / cols + 0.5f) * h
                 val icon = if (n == cols * rows - 1 && apps.size > cols * rows) folderBitmap(context, apps.drop(n).map { it.key }) else a.icon
@@ -165,7 +165,7 @@ class HomeEdit(
                 }
                 if (pic != null) c.drawBitmap(pic, null, r, p)
                 else if (icon != null) {
-                    val s = minOf(dp(58) * Prefs.iconScale(context) * k, cw * 0.9f, ch * 0.9f)
+                    val s = minOf(dp(Prefs.homeIcon(context)) * k, cw * 0.9f, ch * 0.9f)
                     c.drawBitmap(icon, null, RectF(r.centerX() - s / 2, r.centerY() - s / 2, r.centerX() + s / 2, r.centerY() + s / 2), p)
                 } else if (i.type == Item.WIDGET) { p.color = 0x40FFFFFF; r.inset(3f, 3f); c.drawRoundRect(r, r0 / 2, r0 / 2, p); p.color = -1 }
             }

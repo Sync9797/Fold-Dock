@@ -31,7 +31,6 @@ import android.view.WindowInsets
 import android.window.OnBackInvokedDispatcher
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.GridLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
@@ -64,6 +63,9 @@ class HomeActivity : Activity() {
     private val pages = PagesAdapter()
     private var popup: PopupWindow? = null
     private var folderPanel: View? = null
+    private var folderGrid: SortGrid? = null
+    /** The open folder an app is being dragged around in, until it is dragged out. */
+    private var sorting: SortGrid? = null
     private var drawerOpen = false
     private var extraPage = false
     private var prefsSeen = ""
@@ -76,6 +78,10 @@ class HomeActivity : Activity() {
 
     private var span = 1
     private var splitWith: AppInfo? = null
+
+    /** Empty space beside and above the pages, when they don't fill the screen. */
+    private val side get() = (resources.displayMetrics.widthPixels * (1 - Prefs.homeScale(this)) / 2).toInt()
+    private val above get() = (resources.displayMetrics.heightPixels * (1 - Prefs.homeScale(this)) / 2).toInt()
 
     /** First home page on screen. With mirroring, a screenful holds two pages. */
     private val page get() = screenful * span
@@ -152,7 +158,7 @@ class HomeActivity : Activity() {
     override fun onNewIntent(i: Intent) {
         super.onNewIntent(i)
         if (picker?.isShowing == true) { picker?.cancel(); return }
-        if (popup != null || frame != null || edit != null || folderPanel != null || drawerOpen) { drawer.select(null); back() } else pager.smoothScrollToPosition(layout.home / span)
+        if (popup != null || frame != null || edit != null || folderPanel != null || drawerOpen) { drawer.select(null); drawer.closeFolder(); back() } else pager.smoothScrollToPosition(layout.home / span)
     }
 
     private var layoutSeen: String? = null
@@ -162,6 +168,7 @@ class HomeActivity : Activity() {
             popup != null && frame == null -> popup?.dismiss()
             frame != null -> { popup?.dismiss(); closeFrame() }
             edit != null -> closeEdit()
+            drawerOpen && drawer.folderOpen -> drawer.closeFolder()
             drawerOpen && drawer.selecting -> drawer.select(null)
             folderPanel != null -> closeFolder()
             drawerOpen -> closeDrawer(true)
@@ -227,8 +234,8 @@ class HomeActivity : Activity() {
             })
         }
         if (Prefs.searchBar(this) != "off") column.addView(searchBar(),
-            LinearLayout.LayoutParams(if (isInner) dp(460) else -1, dp(54)).apply {
-                gravity = Gravity.CENTER_HORIZONTAL; setMargins(dp(18), dp(4), dp(18), dp(10))
+            LinearLayout.LayoutParams(if (isInner) dp(460 * Prefs.homeScale(this)) else -1, dp(if (isInner) 50 else 54)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL; val m = dp(18) + if (isInner) 0 else side; setMargins(m, dp(4), m, dp(10))
             })
         // Last, so it sits at the bottom edge where the taskbar shows in other apps.
         column.addView(bar, LinearLayout.LayoutParams(-2, -2).apply { gravity = Gravity.CENTER_HORIZONTAL; if (!Prefs.twoBars(this@HomeActivity)) bottomMargin = dp(8) })
@@ -337,7 +344,7 @@ class HomeActivity : Activity() {
     /** Pixel-style "at a glance" date and clock. */
     private fun glance() = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(26), dp(14), dp(26), dp(10))
+        setPadding(dp(26) + side, dp(14), dp(26) + side, dp(10))
         fun clock(skeleton: String, size: Float) = TextClock(context).apply {
             val f = DateFormat.getBestDateTimePattern(resources.configuration.locales[0], skeleton)
             format12Hour = f; format24Hour = f
@@ -372,7 +379,7 @@ class HomeActivity : Activity() {
         val room = resources.displayMetrics.widthPixels - dp(if (clear) 32 else 100)
         dock.cols = if (widget) 4 else here.size.coerceAtLeast(1)
         dock.layoutParams.width = if (widget) minOf(dp(400), room) else if (here.isEmpty() && barPage == Item.DOCK2) dp(260)
-            else dock.cols * minOf(dp(if (clear) 100 else if (isInner) 66 else 60), room / dock.cols)
+            else dock.cols * minOf(dp(if (clear) (100 * Prefs.homeScale(this)).toInt() else if (isInner) 66 else 60), room / dock.cols)
         // The same height on both pages, so nothing above jumps when they turn.
         dock.layoutParams.height = dp(if (Prefs.twoBars(this) && layout.bar(Item.DOCK2).any { it.type == Item.WIDGET }) 88 else 60)
         fill(dock, barPage)
@@ -406,10 +413,10 @@ class HomeActivity : Activity() {
     private fun widgetView(i: Item, id: Int): View? {
         val info = AppWidgetManager.getInstance(this).getAppWidgetInfo(id) ?: return null
         return host.createView(this, id, info).also { v ->
-            (v as WidgetView).onLong = { itemMenu(v, i) }
+            (v as WidgetView).onLong = { itemMenu(v.whole, i) }
             v.tag = i; live[id] = java.lang.ref.WeakReference(v)
             v.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> v.tellSize() }
-        }
+        }.let { if (i.page >= 0 && Keep.on(this, id)) Keep.Box(this, it) else it }
     }
 
     private fun itemView(i: Item, inDock: Boolean): View? = when (i.type) {
@@ -426,7 +433,7 @@ class HomeActivity : Activity() {
             }
         }
         Item.BLANK -> null
-        else -> if (i.type == Item.FOLDER && !inDock && i.w * i.h > 1) folderTile(i) else IconView(this, if (inDock) minOf(if (Prefs.dockLook(this) == "bar") dp(50) else (dp(56) * Prefs.iconScale(this)).toInt().coerceAtMost(dp(60)), dock.layoutParams.width / dock.cols - dp(6)) else (dp(58) * Prefs.iconScale(this)).toInt(), !inDock && Prefs.labels(this), true).apply {
+        else -> if (i.type == Item.FOLDER && !inDock && i.w * i.h > 1) folderTile(i) else IconView(this, if (inDock) minOf(if (Prefs.dockLook(this) == "bar") dp(50) else dp(56 * Prefs.iconScale(this) * Prefs.homeScale(this)).coerceAtMost(dp(60)), dock.layoutParams.width / dock.cols - dp(6)) else dp(Prefs.homeIcon(this)), !inDock && Prefs.labels(this), true).apply {
             setPadding(dp(3), 0, dp(3), 0)
             if (i.type == Item.FOLDER) {
                 bind(i.title.ifEmpty { "Folder" }, folderBitmap(context, i.apps, !inDock || Prefs.dockLook(context) != "bar"), i.apps.any { Apps[it]?.pkg in Apps.dotted })
@@ -447,7 +454,7 @@ class HomeActivity : Activity() {
         lateinit var tile: FolderTile
         // Holding any part of it holds the folder. Single apps are moved from the open folder.
         fun hold(v: View) = v.setOnLongClickListener { itemMenu(tile, i); trackDrag(v, i, null, false, tile); true }
-        tile = FolderTile(this, i.apps.toList(), (dp(58) * Prefs.iconScale(this)).toInt(),
+        tile = FolderTile(this, i.apps.toList(), dp(Prefs.tileIcon(this)),
             app = { a, v -> v.setOnClickListener { Apps.launch(this, a, v) }; hold(v) },
             more = { v -> v.setOnClickListener { openFolder(i) }; hold(v) })
         tile.contentDescription = i.title.ifEmpty { "Folder" }
@@ -483,7 +490,9 @@ class HomeActivity : Activity() {
     }
 
     private fun startDrag(v: View, d: Drag) {
-        if (Prefs.locked(this)) { Toast.makeText(this, "The home screen is locked. Unlock it in FoldDock settings", Toast.LENGTH_SHORT).show(); return }
+        val grid = if (d.folder != null) folderGrid else if (d.fresh) drawer.grid else null
+        // The lock is for the home screen, so folders in the drawer can still be put in order.
+        if (Prefs.locked(this) && (grid == null || d.folder != null)) { Toast.makeText(this, "The home screen is locked. Unlock it in FoldDock settings", Toast.LENGTH_SHORT).show(); return }
         val shadow = object : View.DragShadowBuilder(v) {
             override fun onProvideShadowMetrics(size: Point, touch: Point) {
                 super.onProvideShadowMetrics(size, touch); touch.set(size.x / 2, size.y / 2)
@@ -491,6 +500,7 @@ class HomeActivity : Activity() {
         }
         closeFrame()
         if (v.startDragAndDrop(ClipData.newPlainText("item", ""), shadow, d, View.DRAG_FLAG_OPAQUE)) {
+            if (grid != null) { sorting = grid; grid.lift(d.item.key!!); return }
             if (!d.fresh && d.folder == null) v.alpha = 0.25f
             closeDrawer(false); closeFolder()
         }
@@ -526,8 +536,12 @@ class HomeActivity : Activity() {
         if (fresh) {
             acts += Act(R.drawable.act_add, "Add to Home") { addToHome(item) }
             acts += Act(R.drawable.act_section, "Section") { pickCategory(a) }
-            acts += Act(R.drawable.act_select, "Select") { drawer.select(a) }
-            acts += Act(R.drawable.act_hide, "Hide") { Apps.hide(this, a.key); prefsSeen = prefsNow(); drawer.refresh() }
+            if (DrawerFolders.holds(this, a.key)) acts += Act(R.drawable.act_out, "Take out") { drawer.takeOut(a) }
+            else {
+                acts += Act(R.drawable.act_folder, "Folder") { drawer.toFolder(listOf(a)) }
+                acts += Act(R.drawable.act_select, "Select") { drawer.select(a) }
+            }
+            acts += Act(R.drawable.act_hide, "Hide") { Apps.hide(this, a.key); prefsSeen = prefsNow(); drawer.closeFolder(); drawer.refresh() }
         } else if (!Prefs.locked(this)) acts += Act(R.drawable.act_remove, "Remove") { removeItem(item, folder) }
         acts += Act(R.drawable.act_edit, "Edit") { AppEdit(this, a) { AppEdit.askPhoto(this, REQ_PHOTO) }.also { editing = it }.show() }
         if (mine) acts += Act(R.drawable.act_trash, "Uninstall") { startActivity(Intent(Intent.ACTION_DELETE, Uri.parse("package:${a.pkg}"))) }
@@ -549,7 +563,7 @@ class HomeActivity : Activity() {
 
     /** Nothing is open on the home screen to split with, so ask for the other app. */
     private fun pickSplit(a: AppInfo) {
-        closeFolder()
+        closeFolder(); drawer.closeFolder()
         splitWith = a
         drawer.prompt("Open beside ${a.label}")
         openDrawer()
@@ -572,6 +586,9 @@ class HomeActivity : Activity() {
         val danger = mutableListOf<Act>()
         if (free) {
             if (!onBar) acts += Act(R.drawable.act_fine, "Fine positioning") { openFrame(i, fine = true) }
+            if (!onBar && info != null) Keep.on(this, i.widget).let { on ->
+                acts += Act(R.drawable.act_popup, if (on) "Fit to size" else "Keep its shape") { Keep.set(this, i.widget, !on); render() }
+            }
             if (!onBar) acts += Act(R.drawable.act_stack, "Stack a widget here") { pendingStack = i.widget; pendingBar = false; pickWidget() }
             if (i.stack.size > 1) {
                 acts += Act(R.drawable.act_out, "Take out of stack") {
@@ -645,7 +662,7 @@ class HomeActivity : Activity() {
     /** Opens the widget's own settings again. */
     private fun reconfigure(id: Int) {
         (live[id]?.get() as? WidgetView)?.takeIf { it.width > 0 }?.let { v ->
-            val d = resources.displayMetrics.density; WidgetSize.tell(this, id, v.width / d, v.height / d)
+            val d = resources.displayMetrics.density; WidgetSize.tell(this, id, v.width / d, v.height / d, v.whole !== v)
         }
         if (runCatching { host.startAppWidgetConfigureActivityForResult(this, id, 0, REQ_AGAIN, mayStart()) }.isFailure)
             Toast.makeText(this, "This widget's settings can't be opened from here", Toast.LENGTH_SHORT).show()
@@ -722,6 +739,13 @@ class HomeActivity : Activity() {
                 if (!d.fresh) remove.visibility = View.VISIBLE
             }
             DragEvent.ACTION_DRAG_LOCATION -> {
+                sorting?.let { g ->
+                    if (g.holds(e.x, e.y)) { g.move(d.item.key!!, e.x, e.y); return true }
+                    if (Prefs.locked(this)) return true
+                    // Dragged out: from here on it goes to the home screen.
+                    sorting = null; g.settle()
+                    if (d.folder != null) closeFolder() else closeDrawer(false)
+                }
                 val side = if (e.x < dp(28)) -1 else if (e.x > root.width - dp(28)) 1 else 0
                 if (side != edge) { edge = side; main.removeCallbacks(turnPage); if (side != 0) main.postDelayed(turnPage, 500) }
                 clearHover()
@@ -739,6 +763,11 @@ class HomeActivity : Activity() {
                 }
             }
             DragEvent.ACTION_DROP -> {
+                sorting?.let { g ->
+                    if (d.folder == null) drawer.keepOrder()
+                    else { val rest = d.folder.apps - g.keys.toSet(); d.folder.apps.clear(); d.folder.apps += g.keys + rest }
+                    return true
+                }
                 if (overRemove(e.x, e.y)) removeItem(d.item, d.folder)
                 else locate(e.x, e.y)?.let { (p, g, l) -> 
                     val onto = if (p < 0) null else stackTarget(d, p, g, l)
@@ -747,6 +776,7 @@ class HomeActivity : Activity() {
                     else { drop(d, p, originCell(g, l, d.item)); if (d.item.type == Item.WIDGET || d.item.w * d.item.h > 1) moved = d.item } }
             }
             DragEvent.ACTION_DRAG_ENDED -> {
+                sorting?.settle(); sorting = null
                 edge = 0; main.removeCallbacks(turnPage); extraPage = false
                 remove.visibility = View.GONE; clearHover(); commit()
                 // A widget or large folder that was just moved keeps its handles, to be resized where it landed.
@@ -807,14 +837,14 @@ class HomeActivity : Activity() {
         val pal = Palette(this)
         val n = f.apps.size
         val cols = Prefs.folderCols(this).takeIf { it > 0 } ?: ceil(Math.sqrt(n.toDouble())).toInt().coerceIn(2, 4)
-        val grid = GridLayout(this).apply { columnCount = cols }
+        val grid = SortGrid(this, cols)
         f.apps.mapNotNull { Apps[it] }.forEach { a ->
             val v = IconView(this, dp(56), true, false)
             v.bind(a.label, a.icon, a.pkg in Apps.dotted, Apps.counts[a.pkg] ?: 0)
             v.setOnClickListener { Apps.launch(this, a, v); closeFolder() }
             val item = Item(Item.APP, key = a.key)
             pressable(v, item, f) { appMenu(v, a, item, f, fresh = false) }
-            grid.addView(v, ViewGroup.LayoutParams(dp(78), dp(98)))
+            grid.add(a.key, v)
         }
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; isClickable = true
@@ -831,6 +861,7 @@ class HomeActivity : Activity() {
             addView(ScrollView(context).apply { addView(grid) },
                 LinearLayout.LayoutParams(-2, if (n > cols * 4) dp(98 * 4) else -2))
         }
+        grid.card = card; folderGrid = grid
         folderPanel = FrameLayout(this).apply {
             setBackgroundColor(0x66000000); isFocusableInTouchMode = true
             setOnClickListener { closeFolder() }
@@ -843,7 +874,7 @@ class HomeActivity : Activity() {
 
     private fun closeFolder() {
         val p = folderPanel ?: return
-        folderPanel = null
+        folderPanel = null; folderGrid = null
         // Detached a beat later, because a drag may still be starting from a view inside it.
         p.visibility = View.INVISIBLE
         main.post { root.removeView(p); render() }
@@ -903,7 +934,7 @@ class HomeActivity : Activity() {
     private fun addWidget(info: AppWidgetProviderInfo) {
         val id = host.allocateAppWidgetId()
         pendingWidget = id
-        val size = sizeFor(info).let { WidgetSize.options(this, info.provider, it.width, it.height) }
+        val size = sizeFor(info).let { WidgetSize.options(this, info.provider, it.width, it.height, Keep.usual(info) && !pendingBar) }
         if (AppWidgetManager.getInstance(this).bindAppWidgetIdIfAllowed(id, info.profile, info.provider, size)) configure(id)
         else startActivityForResult(Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
             .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
@@ -919,14 +950,16 @@ class HomeActivity : Activity() {
         val r = layout.items.firstOrNull { pendingStack != 0 && pendingStack in it.stack }?.rect()
             ?: span(info).let { (w, h) -> android.graphics.RectF(0f, 0f, w.toFloat(), h.toFloat()) }
         val g = gridAt(page)
-        return SizeF(r.width() * (g?.cellW ?: dp(80).toFloat()) / d, r.height() * (g?.cellH ?: dp(90).toFloat()) / d)
+        val w = r.width() * (g?.cellW ?: dp(80).toFloat()) / d; val h = r.height() * (g?.cellH ?: dp(90).toFloat()) / d
+        val k = if (Keep.usual(info)) Keep.zoom(w, h) else 1f
+        return SizeF(w / k, h / k)
     }
 
     private fun configure(id: Int) {
         val info = AppWidgetManager.getInstance(this).getAppWidgetInfo(id) ?: return
         val optional = info.widgetFeatures and AppWidgetProviderInfo.WIDGET_FEATURE_CONFIGURATION_OPTIONAL != 0
         if (info.configure != null && !optional) {
-            sizeFor(info).let { WidgetSize.tell(this, id, it.width, it.height) }
+            sizeFor(info).let { WidgetSize.tell(this, id, it.width, it.height, Keep.usual(info) && !pendingBar) }
             val ok = runCatching { host.startAppWidgetConfigureActivityForResult(this, id, 0, REQ_CONFIG, mayStart()) }.isSuccess
             if (ok) return
         }
@@ -960,11 +993,13 @@ class HomeActivity : Activity() {
 
     inner class WidgetView(c: Context) : AppWidgetHostView(c) {
         var onLong: (() -> Unit)? = null
+        /** This, or the box that enlarges it. */
+        val whole: View get() = parent as? Keep.Box ?: this
         private var lastSize: SizeF? = null
         fun tellSize() {
             val d = resources.displayMetrics.density
             val s = SizeF(width / d, height / d)
-            if (lastSize != s && s.width > 0) { lastSize = s; WidgetSize.tell(context, appWidgetId, s.width, s.height) }
+            if (lastSize != s && s.width > 0) { lastSize = s; WidgetSize.tell(context, appWidgetId, s.width, s.height, whole !== this) }
         }
         private var fired = false
         private var x0 = 0f; private var y0 = 0f
@@ -982,7 +1017,7 @@ class HomeActivity : Activity() {
                 }
                 MotionEvent.ACTION_MOVE -> if (abs(e.rawX - x0) > slop || abs(e.rawY - y0) > slop) {
                     removeCallbacks(press)
-                    if (fired) { fired = false; popup?.dismiss(); startDrag(this, Drag(tag as Item, null, false)) }
+                    if (fired) { fired = false; popup?.dismiss(); startDrag(whole, Drag(tag as Item, null, false)) }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> removeCallbacks(press)
             }
@@ -997,7 +1032,7 @@ class HomeActivity : Activity() {
         override fun getItemCount() = (layout.pages + span - 1) / span + if (extraPage) 1 else 0
         override fun onCreateViewHolder(p: ViewGroup, t: Int) = object : RecyclerView.ViewHolder(
             LinearLayout(this@HomeActivity).apply {
-                layoutParams = RecyclerView.LayoutParams(-1, -1)
+                layoutParams = RecyclerView.LayoutParams(-1, -1); setPadding(side, above, side, 0)
                 repeat(span) { addView(CellGrid(context, layout.cols, layout.rows), LinearLayout.LayoutParams(0, -1, 1f)) }
             }) {}
         override fun onBindViewHolder(h: RecyclerView.ViewHolder, p: Int) {
@@ -1027,7 +1062,8 @@ class HomeActivity : Activity() {
             if (v.visibility != VISIBLE) return null
             if (v is ViewGroup) for (i in v.childCount - 1 downTo 0) {
                 val k = v.getChildAt(i)
-                val kx = x + v.scrollX - k.left - k.translationX; val ky = y + v.scrollY - k.top - k.translationY
+                var kx = x + v.scrollX - k.left - k.translationX; var ky = y + v.scrollY - k.top - k.translationY
+                if (v is Keep.Box) { kx /= k.scaleX; ky /= k.scaleY }
                 if (kx >= 0 && ky >= 0 && kx < k.width && ky < k.height) hit(k, kx, ky)?.let { return it }
             }
             return if (v is CellGrid || v.parent === pager || v === column || v === pager || v === this) null else v
@@ -1149,7 +1185,7 @@ class HomeActivity : Activity() {
         if (edit != null) return
         root.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
         val settings = { page: String -> startActivity(Intent(this, SettingsActivity::class.java).putExtra("page", page)) }
-        edit = HomeEdit(this, layout, page, live = { live[it]?.get() }, shape = { pager.width / span to pager.height },
+        edit = HomeEdit(this, layout, page, live = { live[it]?.get() }, shape = { (pager.width - 2 * side) / span to pager.height - above },
             onOpen = { p -> closeEdit(); pager.scrollToPosition(p / span) },
             onSwap = { a, b -> layout.swapPages(a, b); commit() },
             onRemove = { p ->

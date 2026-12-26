@@ -271,6 +271,10 @@ class SettingsActivity : Activity() {
             stepper("Rows", "rows_$s", Prefs.defRows(s), 3..12, 1)
             stepper("Dock and taskbar apps", "dock_$s", if (s == "inner") 7 else 5, 3..9, 1)
         }
+        head("Size")
+        for (s in if (isInner) listOf("inner", "cover") else listOf("cover", "inner"))
+            slider(if (s == "inner") "Inner screen" else "Cover screen", "scale_$s", Prefs.defScale(s), 70, 100, 5)
+        row("What this changes", "Widgets, folders, icons and the dock on the home screen. Smaller leaves more space around them", null)
         head("Show")
         toggle("App names", "labels", true)
         toggle("Hide the status bar", "hide_status", false, "On the home screen only. Swipe down from the top to see it")
@@ -528,8 +532,7 @@ class SettingsActivity : Activity() {
         newCard()
         choice("Apps start from", "drawer_from", "bottom", linkedMapOf("bottom" to "The bottom, near your thumb", "top" to "The top"))
         choice("Scrolling", "drawer", "vertical", linkedMapOf("vertical" to "Up and down", "pages" to "Left and right pages"))
-        choice("Order", "sort", "az", linkedMapOf("az" to "A to Z", "za" to "Z to A", "used" to "Most used first",
-            "new" to "Newest first", "category" to "Grouped by section"))
+        choice("Order", "sort", "az", Prefs.sorts)
         toggle("Open the keyboard straight away", "auto_keys", false, "Ready to type as soon as the drawer opens")
         toggle("Section tabs", "categories", true, "Swipe sideways to move between them when scrolling up and down")
         newCard()
@@ -673,8 +676,9 @@ class SettingsActivity : Activity() {
         }
         head("Sections")
         row("Add a section", "Then choose its apps. To move many at once, use Select in the drawer", text("+", 24f, pal.accent)).setOnClickListener {
-            ask("New section", "") { n ->
-                val s = Section("my_${System.currentTimeMillis()}", n)
+            var icon = "star"
+            ask("New section", "", sectionIcons(this, icon, 2) { icon = it }) { n ->
+                val s = Section("my_${System.currentTimeMillis()}", n, icon = icon)
                 Sections.save(this, listOf(s) + Sections.list(this)); open("section:${s.id}")
             }
         }
@@ -693,8 +697,10 @@ class SettingsActivity : Activity() {
                     s.on = v; Sections.save(this@SettingsActivity, all); box.post { fill() }
                 }
             }
-            row(s.name, if (!s.on) "Off" else count[s.id].let { if (it == null) "Empty, so not shown" else if (it == 1) "1 app" else "$it apps" }, sw, grip(s.name, rows) { from, to ->
-                all.add(to, all.removeAt(from)); Sections.save(this, all); fill()
+            row(s.name, if (!s.on) "Off" else count[s.id].let { if (it == null) "Empty, so not shown" else if (it == 1) "1 app" else "$it apps" }, sw, LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(grip(s.name, rows) { from, to -> all.add(to, all.removeAt(from)); Sections.save(this@SettingsActivity, all); fill() })
+                addView(sectionIcon(s), LinearLayout.LayoutParams(dp(24), dp(24)).apply { marginEnd = dp(14) })
             }).also { rows += it }.setOnClickListener { open("section:${s.id}") }
         }
     }
@@ -748,11 +754,21 @@ class SettingsActivity : Activity() {
         }
     }
 
+    private fun sectionIcon(s: Section) = ImageView(this).apply { setImageResource(Sections.icon(s)); setColorFilter(pal.text) }
+
     private fun sectionPage(s: Section) {
         val all = Sections.list(this); val i = all.indexOfFirst { it.id == s.id }
         fun put(l: List<Section>) { Sections.save(this, l); fill() }
         newCard()
         row("Name", s.name, null).setOnClickListener { ask("Rename section", s.name) { n -> all[i].name = n; put(all) } }
+        row("Icon", if (Prefs.thumb(this)) "Shown at the bottom of the drawer" else "Shown when the drawer's apps start from the bottom", sectionIcon(s).apply { layoutParams = LinearLayout.LayoutParams(dp(28), dp(28)) }).setOnClickListener {
+            var d: AlertDialog? = null
+            val grid = sectionIcons(this, Sections.iconName(s), 0) { all[i].icon = it; put(all); d?.dismiss() }.apply { setPadding(dp(12), dp(12), dp(12), 0) }
+            d = AlertDialog.Builder(this).setTitle("Icon for ${s.name}").setView(android.widget.ScrollView(this).apply { addView(grid) })
+                .setNegativeButton("Cancel", null).apply {
+                    if (s.icon != null && Sections.isBuilt(s.id)) setNeutralButton("Original") { _, _ -> all[i].icon = null; put(all) }
+                }.show()
+        }
         row("Position", "Tab ${i + 1} of ${all.size}", LinearLayout(this).apply {
             fun b(icon: Int, d: String, to: Int) = addView(ImageView(context).apply {
                 setImageResource(icon); setColorFilter(if (to in all.indices) pal.accent else pal.faint); contentDescription = d
@@ -890,9 +906,10 @@ class SettingsActivity : Activity() {
             if (done == true) pal.faint else pal.accent)).setOnClickListener { go() }
     }
 
-    private fun ask(title: String, now: String, then: (String) -> Unit) {
+    private fun ask(title: String, now: String, extra: View? = null, then: (String) -> Unit) {
         val e = EditText(this).apply { setText(now); isSingleLine = true; setSelection(text.length) }
-        val pad = LinearLayout(this).apply { setPadding(dp(22), dp(8), dp(22), 0); addView(e, LinearLayout.LayoutParams(-1, -2)) }
+        val pad = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(22), dp(8), dp(22), 0); addView(e, LinearLayout.LayoutParams(-1, -2))
+            extra?.let { addView(it, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) }) } }
         AlertDialog.Builder(this).setTitle(title).setView(pad).setNegativeButton("Cancel", null)
             .setPositiveButton("OK") { _, _ -> e.text.toString().trim().let { if (it.isNotEmpty()) then(it) } }.show()
         e.requestFocus()
