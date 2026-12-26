@@ -622,6 +622,15 @@ class SettingsActivity : Activity() {
         toggle("Dots on app icons", "dots", true) { DotsService.live?.sync() }
         toggle("Show how many", "dot_count", false, "A number instead of a plain dot") { DotsService.live?.sync() }
         dotsStep()
+        val now = DotsService.live?.takeIf { Prefs.of(this).getBoolean("dots", true) }?.reasons()?.filter { w -> !Apps.loaded || Apps.all.any { it.dotKey == w.app } } ?: return
+        head("Showing a dot now")
+        if (now.isEmpty()) row("Nothing", "No app has a notification that counts", null)
+        now.forEach { w ->
+            row(Apps.all.firstOrNull { it.dotKey == w.app }?.label ?: w.app.substringBefore('@'), w.why, text("Clear", 15f, pal.accent)).setOnClickListener {
+                DotsService.live?.clear(w.keys)
+                window.decorView.postDelayed({ if (!isDestroyed) fill() }, 400)
+            }
+        }
     }
 
     private fun managerPage() {

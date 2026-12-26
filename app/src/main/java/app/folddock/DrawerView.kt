@@ -362,7 +362,7 @@ class DrawerView(
             val at = if (scrolls) n / shelfRows else n % cols + if (thumb) (cols - (show.size - line * cols)).coerceAtLeast(0) else 0
             val apps = inside(f)
             row.addView(icon().apply {
-                bind(f.name, folderBitmap(context, apps.map { it.key }), apps.any { it.pkg in Apps.dotted })
+                bind(f.name, folderBitmap(context, apps.map { it.key }), apps.any { it.dot })
                 contentDescription = "${f.name} folder"; tag = f
                 setOnClickListener {
                     val l = this@DrawerView.picked?.mapNotNull { Apps[it] }
@@ -499,7 +499,7 @@ class DrawerView(
         val grid = SortGrid(context, across)
         apps.forEach { a ->
             val v = icon()
-            v.bind(a.label, a.icon, a.pkg in Apps.dotted, Apps.counts[a.pkg] ?: 0)
+            v.bind(a.label, a.icon, a.dot, Apps.counts[a.dotKey] ?: 0)
             v.setOnClickListener { onLaunch(a, v); closeFolder() }
             v.setOnLongClickListener { onLong(a, v); true }
             grid.add(a.key, v)
@@ -680,7 +680,7 @@ class DrawerView(
         if (tab !in used) tab = null
         tabIds = listOf(null) + sections.map { it.id }.filter { it in used }
         if (thumb) {
-            val dotted = Apps.visible(context).filter { it.pkg in Apps.dotted }.mapNotNull { place(it) }.toSet()
+            val dotted = Apps.visible(context).filter { it.dot }.mapNotNull { place(it) }.toSet()
             // Whole pages: five on a narrow screen. A wide one shows as many as fit, shared evenly between the pages.
             val wide = (if (width > 0) width else resources.displayMetrics.widthPixels) - dp(28)
             val most = if (wide > dp(480)) wide / dp(54) else 5
@@ -815,7 +815,7 @@ class DrawerView(
     }
 
     private fun bind(v: IconView, a: AppInfo) {
-        v.bind(a.label, a.icon, a.pkg in Apps.dotted, Apps.counts[a.pkg] ?: 0)
+        v.bind(a.label, a.icon, a.dot, Apps.counts[a.dotKey] ?: 0)
         v.picked = picked?.contains(a.key); v.app = a.key; if (v === target) unmark()
         v.setOnClickListener { if (picked != null) tick(a) else onLaunch(a, v) }
         v.setOnLongClickListener { if (picked != null) tick(a) else onLong(a, v); true }

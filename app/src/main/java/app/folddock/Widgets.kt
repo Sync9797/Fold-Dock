@@ -32,28 +32,49 @@ object Widgets {
 }
 
 /**
- * Some widgets only have certain looks at two cells by two. Samsung's camera ones lose their outline when larger.
+ * Some widgets only have certain looks at two cells by two, or pills at one cell high. Samsung's camera ones lose their outline when larger.
  * These are always told they are that small, and enlarged as a picture instead.
  */
 object Keep {
     /** The shorter side such a widget is given, in dp. Just under two cells. */
     private const val SHORT = 165f
+    /** The same for a pill, which is one cell high. Told any more, it would turn into something else. */
+    private const val PILL = 75f
     fun on(c: Context, id: Int): Boolean = Prefs.of(c).run { if (contains("own_keep_$id")) getBoolean("own_keep_$id", false) else usual(AppWidgetManager.getInstance(c).getAppWidgetInfo(id)) }
     fun set(c: Context, id: Int, v: Boolean) = Prefs.of(c).edit().putBoolean("own_keep_$id", v).apply()
     /** Whether it starts out on. */
     fun usual(i: AppWidgetProviderInfo?) = i != null && (i.provider.packageName.startsWith("com.sec.") || i.provider.packageName.startsWith("com.samsung.")) &&
         "camera" in i.provider.flattenToString().lowercase()
     /** How much larger than its told size a widget [w] by [h] dp is drawn. */
-    fun zoom(w: Float, h: Float) = (minOf(w, h) / SHORT).coerceAtLeast(0.1f)
+    fun zoom(i: AppWidgetProviderInfo?, w: Float, h: Float) = (minOf(w, h) / if (pill(i, w, h)) PILL else SHORT).coerceAtLeast(0.1f)
+
+    /** Whether a place [w] by [h] dp is long, and the widget made to be a single cell across its shorter side. */
+    private fun pill(i: AppWidgetProviderInfo?, w: Float, h: Float): Boolean {
+        if (i == null || maxOf(w, h) < 1.6f * minOf(w, h)) return false
+        val lying = w > h
+        if ((if (lying) i.targetCellHeight else i.targetCellWidth) == 1) return true
+        // The camera ones have a long look at two cells as well, and were fine as they were.
+        if (usual(i)) return false
+        val d = android.content.res.Resources.getSystem().displayMetrics.density
+        val least = (if (lying) listOf(i.minHeight, i.minResizeHeight) else listOf(i.minWidth, i.minResizeWidth)).filter { it > 0 }.minOrNull() ?: return false
+        return least / d <= 100
+    }
 
     @android.annotation.SuppressLint("ViewConstructor")
     /** Lays [inside] out at its size divided by [zoom], which is given the place's size in dp, and enlarges or shrinks the result to fill it. */
-    class Box(c: Context, val inside: View, val keeps: Boolean = true, private val zoom: (Float, Float) -> Float = ::zoom) : android.widget.FrameLayout(c) {
+    class Box(c: Context, val inside: View, val keeps: Boolean = true, private val zoom: (Float, Float) -> Float) : android.widget.FrameLayout(c) {
         init { addView(inside, LayoutParams(-1, -1)) }
+        private var edge: android.graphics.Rect? = null
         override fun onMeasure(ws: Int, hs: Int) {
             val w = MeasureSpec.getSize(ws); val h = MeasureSpec.getSize(hs); val d = resources.displayMetrics.density
             val k = zoom(w / d, h / d)
             setMeasuredDimension(w, h)
+            // The margin Android puts round a widget stays as wide as everyone else's.
+            if (keeps && inside is AppWidgetHostView) {
+                val p = edge ?: android.graphics.Rect(inside.paddingLeft, inside.paddingTop, inside.paddingRight, inside.paddingBottom).also { edge = it }
+                fun f(v: Int) = Math.round(v / k)
+                inside.setPadding(f(p.left), f(p.top), f(p.right), f(p.bottom))
+            }
             inside.measure(MeasureSpec.makeMeasureSpec((w / k).toInt(), MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec((h / k).toInt(), MeasureSpec.EXACTLY))
         }
         override fun onLayout(ch: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -79,11 +100,12 @@ object WidgetSize {
         down = names.filter { "ROW" in it.first }.map { it.second }.toSet() + "semAppWidgetRowSpan"
     }
 
-    /** What to tell [provider] about a place [w] by [h] dp. With [keep] it counts as two by two, or longer only if it clearly is. */
-    fun options(c: Context, provider: android.content.ComponentName?, w: Float, h: Float, keep: Boolean = false) = Bundle().apply {
-        fun cells(side: Float) = if (keep) 2 * Math.round(side / minOf(w, h)) else Math.round(side / CELL)
+    /** What to tell [provider] about a place [w] by [h] dp. With [keep] it counts as two cells across the shorter side, or one for a pill. */
+    fun options(c: Context, provider: android.content.ComponentName?, w: Float, h: Float, keep: Boolean = false, edge: android.graphics.Rect? = null) = Bundle().apply {
+        // Those that keep their shape are given one cell or two across the shorter side, never anything between.
+        fun cells(side: Float) = if (keep && minOf(w, h) < 120) Math.round((side + 15) / 90) else if (keep) 2 * Math.round(side / minOf(w, h)) else Math.round(side / CELL)
         val d = c.resources.displayMetrics.density
-        val pad = AppWidgetHostView.getDefaultPaddingForWidget(c, provider, null)
+        val pad = edge ?: AppWidgetHostView.getDefaultPaddingForWidget(c, provider, null)
         val s = android.util.SizeF((w - (pad.left + pad.right) / d).coerceAtLeast(1f), (h - (pad.top + pad.bottom) / d).coerceAtLeast(1f))
         for (k in listOf(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH)) putInt(k, s.width.toInt())
         for (k in listOf(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)) putInt(k, s.height.toInt())
@@ -94,9 +116,9 @@ object WidgetSize {
     }
 
     /** Each change wakes the widget's app, so nothing is sent twice. */
-    fun tell(c: Context, id: Int, w: Float, h: Float, keep: Boolean = false) {
+    fun tell(c: Context, id: Int, w: Float, h: Float, keep: Boolean = false, edge: android.graphics.Rect? = null) {
         val m = AppWidgetManager.getInstance(c)
-        val new = options(c, m.getAppWidgetInfo(id)?.provider, w, h, keep)
+        val new = options(c, m.getAppWidgetInfo(id)?.provider, w, h, keep, edge)
         val old = m.getAppWidgetOptions(id)
         @Suppress("DEPRECATION")
         if (new.keySet().any { new.get(it) != old.get(it) }) m.updateAppWidgetOptions(id, new)

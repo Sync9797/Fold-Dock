@@ -263,7 +263,7 @@ class FolderTile(c: Context, private val keys: List<String>, private val maxIcon
             val room = cols * rows
             val shown = if (apps.size > room) apps.take(room - 1) else apps
             fun icon() = IconView(context, maxIcon, false, true)
-            shown.forEach { a -> addViewInLayout(icon().apply { bind(a.label, a.icon, a.dot, Apps.counts[a.pkg] ?: 0); app(a, this) }, -1, LayoutParams(-1, -1)) }
+            shown.forEach { a -> addViewInLayout(icon().apply { bind(a.label, a.icon, a.dot, Apps.counts[a.dotKey] ?: 0); app(a, this) }, -1, LayoutParams(-1, -1)) }
             // The last place holds a small preview of the apps there was no room for.
             if (apps.size > room) addViewInLayout(icon().apply {
                 val rest = apps.drop(room - 1)

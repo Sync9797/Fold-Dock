@@ -1,4 +1,5 @@
-- Apps your icon pack leaves out are now redrawn to look like the rest of the pack, with the same outline, background and colours. Themed icons do the same for apps that don't support them. Turn it off under Icons, Match missing icons
-- The search bars on the home screen have Samsung's blur behind them, and the app list's blur shows through its search box
-- In All apps, folders that don't fit in one row go on in a second row. If two rows still aren't enough, they scroll sideways
-- Fixed: the last row of the app list could be slightly cut off when it opened
+- Fixed: the voice and camera buttons on the Google search bar did nothing on some phones. Voice now opens Google's own voice search, whichever assistant the phone uses
+- Pill-shaped widgets can keep their shape at any size. Hold the widget and tap Keep its shape
+- Widgets that keep their shape now have the same margins as the others
+- Notification dots now follow the phone's own rules, so notices an app keeps in the background no longer leave a dot. Settings, Notifications lists what is behind each dot, with a button to clear it
+- Fixed: the taskbar jumped up or down when you held one app and then another

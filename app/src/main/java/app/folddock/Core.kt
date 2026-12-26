@@ -141,7 +141,9 @@ data class AppInfo(
     val pkg: String get() = component.packageName
     /** Set when this stands for an app pair in a folder: the packages it opens. */
     var pair: List<String> = emptyList()
-    val dot get() = if (pair.isEmpty()) pkg in Apps.dotted else pair.any { it in Apps.dotted }
+    /** The same app in a work profile or Secure Folder has dots of its own. */
+    val dotKey get() = Apps.dotKey(pkg, user)
+    val dot get() = if (pair.isEmpty()) dotKey in Apps.dotted else pair.any { it in Apps.dotted }
 }
 
 /** Installed apps with rendered icons. Loaded off the main thread, observed on it. */
@@ -163,6 +165,7 @@ object Apps {
     fun observe(l: () -> Unit) { listeners += l }
     fun unobserve(l: () -> Unit) { listeners -= l }
 
+    fun dotKey(pkg: String, user: UserHandle) = if (user == Process.myUserHandle()) pkg else "$pkg@${user.hashCode()}"
     /** Notifications per package, when the dots show numbers. */
     var counts: Map<String, Int> = emptyMap(); private set
     fun setDots(m: Map<String, Int>, numbers: Boolean) { val n = if (numbers) m else emptyMap(); val d = m.keys.toSet(); if (d != dotted || n != counts) { dotted = d; counts = n; listeners.toList().forEach { it() } } }

@@ -50,16 +50,39 @@ object Actions {
         runCatching { c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
     }
 
-    fun google(c: Context) = go(c, Intent("android.search.action.GLOBAL_SEARCH").setPackage(GOOGLE),
+    // Google shows both searches in one window. Starting afresh keeps the last one from coming back instead.
+    fun google(c: Context) = go(c, Intent("android.search.action.GLOBAL_SEARCH").setPackage(GOOGLE).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK),
         Intent(Intent.ACTION_WEB_SEARCH), Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")))
     /** Google's own full-screen Discover page. Embedding it is reserved for system launchers. */
     fun discover(c: Context, o: android.os.Bundle?) = listOf(Intent("com.android.launcher3.WINDOW_OVERLAY").setPackage(GOOGLE),
         c.packageManager.getLaunchIntentForPackage(GOOGLE)).filterNotNull().any { i ->
         runCatching { c.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), o) }.isSuccess
     }
-    fun voice(c: Context) = go(c, Intent("android.speech.action.WEB_SEARCH").setPackage(GOOGLE), Intent(Intent.ACTION_VOICE_COMMAND))
-    fun lens(c: Context) = go(c, Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")).setPackage(GOOGLE),
-        Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")))
+    /** Google's own voice search. The older ways after it go through the phone's assistant, which may be another one. */
+    fun voice(c: Context) = go(c, Intent("android.intent.action.VOICE_ASSIST").setPackage(GOOGLE).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK),
+        Intent().setComponent(ComponentName(GOOGLE, "$GOOGLE.VoiceSearchActivity")),
+        Intent("android.speech.action.WEB_SEARCH").setPackage(GOOGLE), Intent(Intent.ACTION_VOICE_COMMAND))
+    /**
+     * Lens closes itself at once unless it can tell who opened it, which takes asking for a result. All that says is
+     * when it closed: straight away means this way in didn't work, and [lensClosed] tries the next.
+     */
+    fun lens(a: android.app.Activity, from: Int = 0): Boolean {
+        val ways = listOfNotNull(Intent(Intent.ACTION_VIEW, Uri.parse("google://lens")).setPackage(GOOGLE),
+            a.packageManager.getLaunchIntentForPackage("com.google.ar.lens")?.apply { flags = 0 },
+            Intent(Intent.ACTION_VIEW, Uri.parse("googleapp://lens")).setPackage(GOOGLE))
+        for (n in from until ways.size) {
+            @Suppress("DEPRECATION")
+            if (runCatching { a.startActivityForResult(ways[n], LENS) }.isSuccess) { lensWay = n; lensAt = android.os.SystemClock.uptimeMillis(); return true }
+        }
+        return false
+    }
+    fun lensClosed(a: android.app.Activity) {
+        if (android.os.SystemClock.uptimeMillis() - lensAt < 1000 && !lens(a, lensWay + 1))
+            android.widget.Toast.makeText(a, "Google Lens isn't available on this phone", android.widget.Toast.LENGTH_SHORT).show()
+    }
+    private var lensWay = 0
+    private var lensAt = 0L
+    const val LENS = 77
 
     /** Since One UI 6, Finder is a search screen inside Samsung's own launcher. Before that it was an app. */
     private const val ONE_UI = "com.sec.android.app.launcher"

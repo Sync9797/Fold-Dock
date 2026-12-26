@@ -442,6 +442,8 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         val lp = params(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT,
             LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH)
         lp.y = 0; lp.title = "FoldDock taskbar"
+        // A menu of another height resizes this window. Android would slide it to its new place, taking the bar along.
+        if (android.os.Build.VERSION.SDK_INT >= 34) lp.setCanPlayMoveAnimation(false)
         if (runCatching { wm.addView(box, lp) }.isFailure) return
         bar = box
         line.translationY = ctx.dp(24).toFloat(); line.alpha = 0f
@@ -450,7 +452,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
     }
 
     private fun appIcon(a: AppInfo) = IconView(ctx, ctx.dp(if (ctx.isInner) 48 else 42), false, false).apply {
-        bind(a.label, a.icon, a.pkg in Apps.dotted, Apps.counts[a.pkg] ?: 0)
+        bind(a.label, a.icon, a.dot, Apps.counts[a.dotKey] ?: 0)
         setOnClickListener { open(a, this) }
         setOnLongClickListener { appMenu(a); dragOut(this, a) { bar }; true }
     }
@@ -550,8 +552,10 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
     private fun showMenu(rows: List<Pair<String, () -> Unit>>) = showMenu(menuView(ctx, rows), -2)
     private fun showMenu(m: View, width: Int) {
         val b = bar ?: return
+        val first = menu == null
         menu?.let { b.removeView(it) }
         menu = m.also { b.addView(it, 0, LinearLayout.LayoutParams(width, -2).apply { bottomMargin = ctx.dp(8) }) }
+        if (first) { m.alpha = 0f; m.animate().alpha(1f).setDuration(120).start() }
         touchTimer()
     }
 

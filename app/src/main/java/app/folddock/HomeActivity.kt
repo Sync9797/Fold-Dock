@@ -509,7 +509,7 @@ class HomeActivity : Activity() {
             (v as WidgetView).onLong = { itemMenu(v.whole, i) }
             v.tag = i; live[id] = java.lang.ref.WeakReference(v)
             v.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> v.tellSize() }
-        }.let { if (i.page >= 0 && Keep.on(this, id)) Keep.Box(this, it) else fitted(it, i) }
+        }.let { if (i.page >= 0 && Keep.on(this, id)) Keep.Box(this, it) { w, h -> Keep.zoom(info, w, h) } else fitted(it, i) }
     }
 
     private fun itemView(i: Item, inDock: Boolean): View? = when (i.type) {
@@ -529,7 +529,7 @@ class HomeActivity : Activity() {
         else -> if (i.enlarged && !inDock) folderTile(i) else IconView(this, if (inDock) minOf(if (Prefs.dockLook(this) == "bar") dp(50) else dp(56 * Prefs.iconScale(this) * Prefs.homeScale(this)).coerceAtMost(dp(60)), dock.layoutParams.width / dock.cols - dp(6)) else dp(Prefs.homeIcon(this)), !inDock && Prefs.labels(this), true).apply {
             setPadding(dp(3), 0, dp(3), 0)
             if (i.type == Item.PAIR) {
-                bind(Pairs.name(i), Pairs.icon(context, i, !inDock || Prefs.dockLook(context) != "bar"), i.apps.any { Apps[it]?.pkg in Apps.dotted })
+                bind(Pairs.name(i), Pairs.icon(context, i, !inDock || Prefs.dockLook(context) != "bar"), i.apps.any { Apps[it]?.dot == true })
                 setOnClickListener { Pairs.open(this@HomeActivity, i) }
                 pressable(this, i, null) { itemMenu(this, i) }
             } else if (i.type == Item.FOLDER) {
@@ -539,7 +539,7 @@ class HomeActivity : Activity() {
             } else {
                 val a = Apps[i.key]
                 if (a != null) {
-                    bind(a.label, a.icon, a.pkg in Apps.dotted, Apps.counts[a.pkg] ?: 0)
+                    bind(a.label, a.icon, a.dot, Apps.counts[a.dotKey] ?: 0)
                     setOnClickListener { Apps.launch(this@HomeActivity, a, this) }
                     pressable(this, i, null) { appMenu(this, a, i, null, fresh = false) }
                 }
@@ -839,7 +839,7 @@ class HomeActivity : Activity() {
     /** Opens the widget's own settings again. */
     private fun reconfigure(id: Int) {
         (live[id]?.get() as? WidgetView)?.takeIf { it.width > 0 }?.let { v ->
-            val d = resources.displayMetrics.density; WidgetSize.tell(this, id, v.width / d, v.height / d, v.kept)
+            val d = resources.displayMetrics.density; WidgetSize.tell(this, id, v.width / d, v.height / d, v.kept, v.edge)
         }
         if (runCatching { host.startAppWidgetConfigureActivityForResult(this, id, 0, REQ_AGAIN, mayStart()) }.isFailure)
             Toast.makeText(this, "This widget's settings can't be opened from here", Toast.LENGTH_SHORT).show()
@@ -1229,7 +1229,7 @@ class HomeActivity : Activity() {
         val grid = SortGrid(this, cols)
         f.apps.mapNotNull { Apps[it] }.forEach { a ->
             val v = IconView(this, dp(56), true, false)
-            v.bind(a.label, a.icon, a.dot, Apps.counts[a.pkg] ?: 0)
+            v.bind(a.label, a.icon, a.dot, Apps.counts[a.dotKey] ?: 0)
             v.setOnClickListener { Apps.launch(this, a, v); closeFolder() }
             val item = Pairs.loose(a.key)
             pressable(v, item, f) { if (item.type == Item.PAIR) pairMenu(v, item, f) else appMenu(v, a, item, f, fresh = false) }
@@ -1343,7 +1343,7 @@ class HomeActivity : Activity() {
             ?: span(info).let { (w, h) -> android.graphics.RectF(0f, 0f, w.toFloat(), h.toFloat()) }
         val g = gridAt(page)
         val w = r.width() * (g?.cellW ?: dp(80).toFloat()) / d; val h = r.height() * (g?.cellH ?: dp(90).toFloat()) / d
-        val k = if (Keep.usual(info)) Keep.zoom(w, h) else shrink(g?.height?.toFloat() ?: 0f)
+        val k = if (Keep.usual(info)) Keep.zoom(info, w, h) else shrink(g?.height?.toFloat() ?: 0f)
         return SizeF(w / k, h / k)
     }
 
@@ -1377,6 +1377,7 @@ class HomeActivity : Activity() {
     override fun onActivityResult(req: Int, res: Int, data: Intent?) {
         super.onActivityResult(req, res, data)
         if (req == REQ_PHOTO) { data?.data?.let { editing?.picked(it) }; return }
+        if (req == Actions.LENS) { Actions.lensClosed(this); return }
         val id = pendingWidget
         if (id == 0 || req == REQ_AGAIN) return
         if (res != RESULT_OK) { host.deleteAppWidgetId(id); pendingWidget = 0; pendingStack = 0; pendingBar = false }
@@ -1388,6 +1389,8 @@ class HomeActivity : Activity() {
         /** This, or the box that enlarges it. */
         val whole: View get() = parent as? Keep.Box ?: this
         val kept get() = (parent as? Keep.Box)?.keeps == true
+        /** The margin it has, when that isn't the usual one. */
+        val edge get() = if (kept) android.graphics.Rect(paddingLeft, paddingTop, paddingRight, paddingBottom) else null
         private var lastSize: SizeF? = null
         private var telling = false
         /** Each size wakes the widget's app, so while it is being resized only a few a second are told. */
@@ -1398,7 +1401,7 @@ class HomeActivity : Activity() {
         private fun tellNow() {
             val d = resources.displayMetrics.density
             val s = SizeF(width / d, height / d)
-            if (lastSize != s && s.width > 0) { lastSize = s; WidgetSize.tell(context, appWidgetId, s.width, s.height, kept) }
+            if (lastSize != s && s.width > 0) { lastSize = s; WidgetSize.tell(context, appWidgetId, s.width, s.height, kept, edge) }
         }
         private var fired = false
         private var x0 = 0f; private var y0 = 0f
