@@ -71,7 +71,7 @@ class DrawerView(
     private var shown: List<AppInfo> = emptyList()
     /** What the list shows: apps, and headings as strings. */
     private var entries: List<Any> = emptyList()
-    private val dots = PageDots(c, pal.text)
+    private val dots = PageDots(c, pal.text, pal.accent)
     /** Apps dragged over it aren't text to be dropped in. */
     val search = @SuppressLint("AppCompatCustomView") object : EditText(c) { override fun onDragEvent(e: android.view.DragEvent) = false }
     private val none = TextView(c)

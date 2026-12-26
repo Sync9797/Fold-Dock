@@ -31,6 +31,8 @@ class WidgetFrame(
     /** The widget itself, to slide along while it is moved. */
     private val view: (Item) -> View?,
     private val onRaise: (Item, Boolean) -> Unit,
+    /** A folder's own spacing changed. */
+    private val onPadding: (Item) -> Unit,
     private val onClose: () -> Unit,
 ) : FrameLayout(c) {
     private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x4DFFFFFF; strokeWidth = dp(1).toFloat() }
@@ -39,6 +41,9 @@ class WidgetFrame(
     private val pal = Palette(c)
     private val panel = LinearLayout(c)
     private val layer = TextView(c)
+    /** Only for enlarged folders. Widgets draw their own insides. */
+    private val spacing = LinearLayout(c)
+    private val spaces = TextView(c) to TextView(c)
     private lateinit var up: View; private lateinit var down: View
     private val size = TextView(c)
     private var snap = !fine || Prefs.of(c).getBoolean("widget_snap", false)
@@ -91,6 +96,17 @@ class WidgetFrame(
         rows.addView(row(label("Width"), button(R.drawable.act_minus, 0f, "Narrower") { nudge(0, 0, -1, 0) }, button(R.drawable.act_plus, 0f, "Wider") { nudge(0, 0, 1, 0) }))
         rows.addView(row(label("Height"), button(R.drawable.act_minus, 0f, "Shorter") { nudge(0, 0, 0, -1) }, button(R.drawable.act_plus, 0f, "Taller") { nudge(0, 0, 0, 1) }))
         rows.addView(row(label("Move"), arrow(-90f, "Move left", -1, 0), arrow(0f, "Move up", 0, -1), arrow(180f, "Move down", 0, 1), arrow(90f, "Move right", 1, 0)))
+        fun space(name: String, now: TextView, range: IntRange, get: () -> Int, set: (Int) -> Unit) {
+            fun step(by: Int) { val v = (get() + by).coerceIn(range); if (v != get()) { set(v); onPadding(item); refresh() } }
+            spacing.addView(row(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL; addView(label(name)); addView(now.apply { textSize = 12f; setTextColor(pal.faint) })
+            }, button(R.drawable.act_minus, 0f, "Less $name".lowercase().replaceFirstChar { it.uppercase() }) { step(-2) },
+                button(R.drawable.act_plus, 0f, "More $name".lowercase().replaceFirstChar { it.uppercase() }) { step(2) }))
+        }
+        spacing.orientation = LinearLayout.VERTICAL
+        space("Space around", spaces.first, -12..32, { item.around }) { item.around = it }
+        space("Padding inside", spaces.second, 0..40, { item.inside }) { item.inside = it }
+        rows.addView(spacing)
         up = button(R.drawable.set_up, 0f, "Bring forward") { onRaise(item, true); refresh() }
         down = button(R.drawable.set_down, 0f, "Send back") { onRaise(item, false); refresh() }
         rows.addView(row(LinearLayout(context).apply {
@@ -150,6 +166,9 @@ class WidgetFrame(
     private fun refresh() {
         invalidate()
         if (!fine) return
+        spacing.visibility = if (item.enlarged) View.VISIBLE else View.GONE
+        spaces.first.text = item.around.let { if (it == 0) "Same as widgets" else if (it > 0) "+$it" else "−${-it}" }
+        spaces.second.text = item.inside.let { if (it == Item.INSIDE) "$it, the usual" else "$it" }
         val pile = cells.pile(item)
         val at = pile.indexOf(item)
         layer.text = if (pile.size < 2) "Nothing overlaps" else "Layer ${at + 1} of ${pile.size}"
@@ -242,7 +261,7 @@ class WidgetFrame(
                     // Another widget takes over the handles; anywhere else finishes.
                     val (ox, oy) = origin() ?: return true
                     val other = if (!fine) null else cells.stacked(item.page).lastOrNull {
-                        it.type == Item.WIDGET && it.rect().contains((e.x - ox) / g.cellW, (e.y - oy) / g.cellH) }
+                        (it.type == Item.WIDGET || it.enlarged) && it.rect().contains((e.x - ox) / g.cellW, (e.y - oy) / g.cellH) }
                     if (other == null) onClose() else { item = other; refresh() }
                     return true
                 }

@@ -149,6 +149,7 @@ class HomeActivity : Activity() {
         Prefs.of(this).unregisterOnSharedPreferenceChangeListener(onPrefs); main.removeCallbacks(sync) }
     override fun onResume() {
         super.onResume()
+        dots.wake()
         visible = true; covered = drawerOpen || edit != null; Apps.start(this); TaskbarService.instance?.homeChanged()
         catchUp()
         if (Widgets.borrowed) { Widgets.borrowed = false; renderBar() }
@@ -236,11 +237,11 @@ class HomeActivity : Activity() {
             overScrollMode = View.OVER_SCROLL_NEVER
             PagerSnapHelper().attachToRecyclerView(this)
             addOnScrollListener(object : RecyclerView.OnScrollListener() {
-                override fun onScrolled(r: RecyclerView, dx: Int, dy: Int) { dots.current = screenful }
+                override fun onScrolled(r: RecyclerView, dx: Int, dy: Int) { dots.current = screenful; if (dx != 0) dots.wake() }
             })
         }
         column.addView(pager, LinearLayout.LayoutParams(-1, 0, 1f))
-        dots = PageDots(this)
+        dots = PageDots(this).apply { fades = true; stay = 3000L }
         column.addView(dots, LinearLayout.LayoutParams(-1, dp(20)))
         val pal = Palette(this)
         // The dock is the taskbar at rest: same apps, same order. The bar behind them only appears over other apps, unless asked for.
@@ -465,7 +466,7 @@ class HomeActivity : Activity() {
             }
         }
         Item.BLANK -> null
-        else -> if (i.type == Item.FOLDER && !inDock && i.w * i.h > 1) folderTile(i) else IconView(this, if (inDock) minOf(if (Prefs.dockLook(this) == "bar") dp(50) else dp(56 * Prefs.iconScale(this) * Prefs.homeScale(this)).coerceAtMost(dp(60)), dock.layoutParams.width / dock.cols - dp(6)) else dp(Prefs.homeIcon(this)), !inDock && Prefs.labels(this), true).apply {
+        else -> if (i.enlarged && !inDock) folderTile(i) else IconView(this, if (inDock) minOf(if (Prefs.dockLook(this) == "bar") dp(50) else dp(56 * Prefs.iconScale(this) * Prefs.homeScale(this)).coerceAtMost(dp(60)), dock.layoutParams.width / dock.cols - dp(6)) else dp(Prefs.homeIcon(this)), !inDock && Prefs.labels(this), true).apply {
             setPadding(dp(3), 0, dp(3), 0)
             if (i.type == Item.FOLDER) {
                 bind(i.title.ifEmpty { "Folder" }, folderBitmap(context, i.apps, !inDock || Prefs.dockLook(context) != "bar"), i.apps.any { Apps[it]?.pkg in Apps.dotted })
@@ -486,7 +487,7 @@ class HomeActivity : Activity() {
         lateinit var tile: View
         // Holding any part of it holds the folder. Single apps are moved from the open folder.
         fun hold(v: View) = v.setOnLongClickListener { itemMenu(tile, i); trackDrag(v, i, null, false, tile); true }
-        val inside = FolderTile(this, i.apps.toList(), dp(Prefs.tileIcon(this)),
+        val inside = FolderTile(this, i.apps.toList(), dp(Prefs.tileIcon(this)), i.around, i.inside,
             app = { a, v -> v.setOnClickListener { Apps.launch(this, a, v) }; hold(v) },
             more = { v -> v.setOnClickListener { openFolder(i) }; hold(v) })
         inside.contentDescription = i.title.ifEmpty { "Folder" }
@@ -628,7 +629,7 @@ class HomeActivity : Activity() {
             if (!free) return
             if (onBar) { showMenu(v, listOf("Remove" to { removeItem(i, null) })); return }
             openFrame(i)
-            showMenu(v, actMenuView(this, i.title.ifEmpty { "Folder" }, emptyList(), listOf(Act(R.drawable.act_remove, "Remove folder") { removeItem(i, null) }))
+            showMenu(v, actMenuView(this, i.title.ifEmpty { "Folder" }, listOf(Act(R.drawable.act_fine, "Fine positioning") { openFrame(i, fine = true) }), listOf(Act(R.drawable.act_remove, "Remove folder") { removeItem(i, null) }))
                 { popup?.dismiss(); closeFrame() }, dp(250), over = frame)
             return
         }
@@ -667,8 +668,8 @@ class HomeActivity : Activity() {
         closeFrame()
         var before = i.rect()
         frame = WidgetFrame(this, i, layout, fine, { gridAt(i.page) }, onChange = { it, old ->
-            // Widgets may lie over things. A folder would hide the apps under it, so those move aside.
-            val aside = if (it.type == Item.FOLDER) layout.makeRoom(it) else emptyList()
+            // Widgets may lie over things, and so may a folder placed by hand. One only resized would hide the apps under it, so those move aside.
+            val aside = if (it.type == Item.FOLDER && !fine) layout.makeRoom(it) else emptyList()
             if (aside == null) {
                 layout.setRect(it, before)
                 Toast.makeText(this, "There isn't room on this page", Toast.LENGTH_SHORT).show()
@@ -676,18 +677,22 @@ class HomeActivity : Activity() {
             before = it.rect()
             layout.save(); layoutSeen = layout.stored
             gridAt(it.page)?.let { g ->
-                if (it.type == Item.FOLDER) cellView(g, it)?.let { v ->
-                    // One cell shows an icon, more shows the apps.
-                    val n = g.indexOfChild(v); g.removeViewAt(n)
-                    itemView(it, false)?.let { new -> new.tag = it; g.addView(new, n) }
-                }
+                // One cell shows an icon, more shows the apps.
+                if (it.type == Item.FOLDER) remake(g, it)
                 g.requestLayout()
                 g.post { sizes(g); glide(g, it, old); aside?.forEach { (o, from) -> glide(g, o, from) } }
             }
         }, view = { it -> gridAt(it.page)?.let { g -> cellView(g, it) }        }, onRaise = { it, up ->
             layout.raise(it, up); layout.save(); layoutSeen = layout.stored
             gridAt(i.page)?.let { fill(it, i.page) }
-        }, onClose = { closeFrame() }).also { root.addView(it, FrameLayout.LayoutParams(-1, -1)) }
+        }, onPadding = { layout.save(); layoutSeen = layout.stored; gridAt(it.page)?.let { g -> remake(g, it) } },
+        onClose = { closeFrame() }).also { root.addView(it, FrameLayout.LayoutParams(-1, -1)) }
+    }
+
+    private fun remake(g: CellGrid, i: Item) {
+        val v = cellView(g, i) ?: return
+        val n = g.indexOfChild(v); g.removeViewAt(n)
+        itemView(i, false)?.let { new -> new.tag = i; g.addView(new, n) }
     }
 
     private fun cellView(g: CellGrid, i: Item) = (0 until g.childCount).map { g.getChildAt(it) }.firstOrNull { it.tag === i }

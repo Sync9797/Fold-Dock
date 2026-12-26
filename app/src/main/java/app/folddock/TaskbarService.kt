@@ -367,7 +367,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         })
         if (apart && rec.isNotEmpty()) pages += { fit(rec.size); rec.forEach { cell(appIcon(it)) } }
         if (second.isNotEmpty()) pages += { fit(second.size); put(second) }
-        val dots = PageDots(ctx, pal.text).apply { fades = true; count = pages.size }
+        val dots = PageDots(ctx, pal.text, pal.accent).apply { fades = true; count = pages.size }
         fun show(page: Int) { row.removeAllViews(); dots.current = page; pages[page]() }
         // Always opens on the apps, whichever page was used last.
         show(0)

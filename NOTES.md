@@ -1,4 +1,3 @@
-- The taskbar slides down off the screen when its timer runs out, when you swipe it down and when you tap elsewhere, instead of vanishing
-- In the app list, drag an app onto a folder to add it, or onto another app to make a folder
-- To put an app on the home screen, drag it up to Home screen at the top of the app list
-- A folder's + button now opens the full app list with its sections, to tick as many apps as you like
+- New page dots: the current page is a pill that glides along as you swipe, in your wallpaper colours
+- The dots on the home screen fade out a few seconds after you change pages
+- Enlarged folders line up with widgets, and holding one now offers Fine positioning: move and size it in small steps, layer it, and set the space around it and the padding inside

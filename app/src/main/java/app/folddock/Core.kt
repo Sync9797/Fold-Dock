@@ -269,6 +269,10 @@ class Item(
     var frame: RectF? = null
     /** Higher is nearer the front, where things overlap. */
     var z = 0
+    /** An enlarged folder's space around it, on top of what widgets get, and between its edge and its apps. In dp. */
+    var around = AROUND; var inside = INSIDE
+    /** A folder big enough to show its apps, rather than an icon. */
+    val enlarged get() = type == FOLDER && page >= 0 && (frame?.let { it.width() > 1.3f || it.height() > 1.3f } ?: (w * h > 1))
     fun rect() = frame?.let { RectF(it) } ?: RectF(x.toFloat(), y.toFloat(), (x + w).toFloat(), (y + h).toFloat())
 
     /** The widgets here. A stack lists them all in [apps], and [widget] is the one on top. */
@@ -278,10 +282,11 @@ class Item(
 
     fun json() = JSONObject().put("t", type).put("p", page).put("x", x).put("y", y).put("w", w).put("h", h)
         .put("k", key).put("i", widget).put("n", title).put("a", JSONArray(apps))
-        .apply { if (z != 0) put("z", z); frame?.let { f -> put("f", JSONArray(listOf(f.left, f.top, f.right, f.bottom).map { it.toDouble() })) } }
+        .apply { if (z != 0) put("z", z); if (around != AROUND) put("fa", around); if (inside != INSIDE) put("fi", inside); frame?.let { f -> put("f", JSONArray(listOf(f.left, f.top, f.right, f.bottom).map { it.toDouble() })) } }
 
     companion object {
         const val DOCK = -1
+        const val AROUND = 0; const val INSIDE = 6
         /** The taskbar's second page: more apps, or one widget four wide and one tall. */
         const val DOCK2 = -2
         const val APP = "app"; const val FOLDER = "folder"; const val WIDGET = "widget"
@@ -292,7 +297,7 @@ class Item(
             return Item(o.getString("t"), o.getInt("p"), o.getInt("x"), o.getInt("y"), o.getInt("w"), o.getInt("h"),
                 if (o.isNull("k")) null else o.optString("k"), o.optInt("i"), o.optString("n"),
                 MutableList(a.length()) { a.getString(it) }).apply {
-                z = o.optInt("z")
+                z = o.optInt("z"); around = o.optInt("fa", AROUND); inside = o.optInt("fi", INSIDE)
                 o.optJSONArray("f")?.let { f -> frame = RectF(f.getDouble(0).toFloat(), f.getDouble(1).toFloat(), f.getDouble(2).toFloat(), f.getDouble(3).toFloat()) }
             }
         }

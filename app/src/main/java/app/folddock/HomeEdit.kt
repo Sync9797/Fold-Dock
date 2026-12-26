@@ -139,9 +139,10 @@ class HomeEdit(
         /** An enlarged folder, the way [FolderTile] lays it out. */
         private fun folder(c: Canvas, i: Item, r: RectF, k: Float) {
             val d = resources.displayMetrics.density * k * shrink()
-            r.inset(FolderTile.EDGE * d, FolderTile.EDGE * d)
+            val e = FolderTile.space(context, i.around); val s0 = k * shrink()
+            r.set(r.left + e.left * s0, r.top + e.top * s0, r.right - e.right * s0, r.bottom - e.bottom * s0)
             p.color = FolderTile.color(context); c.drawRoundRect(r, 26 * d, 26 * d, p); p.color = -1
-            r.inset(FolderTile.PAD * d, FolderTile.PAD * d)
+            r.inset(i.inside * d, i.inside * d)
             val apps = i.apps.mapNotNull { Apps[it] }
             val (cols, rows) = folderGrid(apps.size, r.width() / d, r.height() / d)
             val w = r.width() / cols; val h = r.height() / rows; val s = minOf(Prefs.tileIcon(context) * d, w - 4 * d, h - 2 * d)
@@ -159,7 +160,7 @@ class HomeEdit(
             val k = width / gw.toFloat(); val cw = width / cells.cols.toFloat(); val ch = height / cells.rows.toFloat()
             for ((i, pic) in views) {
                 val r = i.rect().let { RectF(it.left * cw, it.top * ch, it.right * cw, it.bottom * ch) }
-                if (i.type == Item.FOLDER && i.w * i.h > 1) { folder(c, i, r, k); continue }
+                if (i.enlarged) { folder(c, i, r, k); continue }
                 val icon = when (i.type) {
                     Item.FOLDER -> folderBitmap(context, i.apps, true)
                     Item.WIDGET -> null

@@ -145,26 +145,45 @@ class CellGrid(c: Context, var cols: Int, var rows: Int) : ViewGroup(c) {
     }
 }
 
-class PageDots(c: Context, private val rgb: Int = 0xFFFFFF) : View(c) {
+/** Which page is showing: a dot for each, and the current one stretched to a pill that glides along as pages turn. */
+@SuppressLint("ViewConstructor")
+class PageDots(c: Context, private val rgb: Int = 0xFFFFFF, private val accent: Int = c.getColor(android.R.color.system_accent1_100)) : View(c) {
     var count = 1; set(v) { if (v != field) { field = v; invalidate(); wake() } }
-    var current = 0; set(v) { if (v != field) { field = v; invalidate(); wake() } }
-    /** Fade out two seconds after the last page turn. */
+    var current = 0; set(v) { if (v != field) { field = v; glide(); wake() } }
+    /** Where the pill is, which is between two pages while it moves. */
+    private var at = 0f
+    private var move: android.animation.ValueAnimator? = null
+    private fun glide() {
+        move?.cancel(); move = null
+        if (!isAttachedToWindow) { at = current.toFloat(); invalidate(); return }
+        move = android.animation.ValueAnimator.ofFloat(at, current.toFloat()).apply {
+            duration = 300; interpolator = android.view.animation.PathInterpolator(0.2f, 0f, 0f, 1f)
+            addUpdateListener { at = it.animatedValue as Float; invalidate() }; start()
+        }
+    }
+    /** Fade out a moment after the last page turn. */
     var fades = false
+    var stay = 2000L
     private val rest = Runnable { animate().alpha(0f).setDuration(400).start() }
-    private fun wake() {
+    fun wake() {
         if (!fades) return
         removeCallbacks(rest); animate().cancel(); alpha = 1f
-        if (isAttachedToWindow) postDelayed(rest, 2000)
+        if (isAttachedToWindow) postDelayed(rest, stay)
     }
     override fun onAttachedToWindow() { super.onAttachedToWindow(); wake() }
-    override fun onDetachedFromWindow() { removeCallbacks(rest); super.onDetachedFromWindow() }
+    override fun onDetachedFromWindow() { removeCallbacks(rest); move?.end(); super.onDetachedFromWindow() }
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val mix = android.animation.ArgbEvaluator()
     override fun onDraw(cv: Canvas) {
         if (count < 2) return
-        val small = height < dp(12); val gap = dp(if (small) 10 else 14); val x0 = width / 2f - gap * (count - 1) / 2f
+        val small = height < dp(12)
+        val dot = dp(if (small) 5 else 7).toFloat(); val pill = dp(if (small) 14 else 20).toFloat(); val gap = dp(if (small) 4 else 6).toFloat()
+        var x = (width - dot * (count - 1) - pill - gap * (count - 1)) / 2f; val y = (height - dot) / 2f
         for (i in 0 until count) {
-            p.color = (rgb and 0xFFFFFF) or ((if (i == current) 0xFF else 0x66) shl 24)
-            cv.drawCircle(x0 + i * gap, height / 2f, if (small) dp(2.5f).toFloat() else dp(if (i == current) 4 else 3).toFloat(), p)
+            val on = (1 - kotlin.math.abs(i - at)).coerceIn(0f, 1f); val w = dot + (pill - dot) * on
+            p.color = mix.evaluate(on, rgb and 0xFFFFFF or (0x73 shl 24), accent or (0xFF shl 24)) as Int
+            cv.drawRoundRect(x, y, x + w, y + dot, dot / 2, dot / 2, p)
+            x += w + gap
         }
     }
 }
@@ -181,19 +200,28 @@ fun folderGrid(n: Int, w: Float, h: Float): Pair<Int, Int> {
 
 /** A folder larger than one cell. Its apps open straight from the tile; anywhere else opens the folder. */
 @SuppressLint("ViewConstructor")
-class FolderTile(c: Context, private val keys: List<String>, private val maxIcon: Int, private val app: (AppInfo, IconView) -> Unit, private val more: (View) -> Unit) : ViewGroup(c) {
-    companion object { const val EDGE = 4; const val PAD = 5; fun color(c: Context) = Palette(c).raised and 0xFFFFFF or (0x8C shl 24) }
+class FolderTile(c: Context, private val keys: List<String>, private val maxIcon: Int, around: Int, inside: Int, private val app: (AppInfo, IconView) -> Unit, private val more: (View) -> Unit) : ViewGroup(c) {
+    companion object {
+        fun color(c: Context) = Palette(c).raised and 0xFFFFFF or (0x8C shl 24)
+        /** The space this phone leaves around widgets, so folders line up with them, and [more] dp on every side. */
+        fun space(c: Context, more: Int): android.graphics.Rect =
+            android.appwidget.AppWidgetHostView.getDefaultPaddingForWidget(c, android.content.ComponentName(c, HomeActivity::class.java), null).apply {
+                val m = c.dp(more)
+                set((left + m).coerceAtLeast(0), (top + m).coerceAtLeast(0), (right + m).coerceAtLeast(0), (bottom + m).coerceAtLeast(0))
+            }
+    }
     private var cols = 1; private var rows = 1
     private var made: Pair<Int, Int>? = null
-    private val inset = dp(EDGE + PAD)
+    private val edge = space(c, around)
+    private val pad = edge.let { val m = dp(inside); android.graphics.Rect(it.left + m, it.top + m, it.right + m, it.bottom + m) }
 
-    init { background = android.graphics.drawable.InsetDrawable(rounded(color(c), dp(26).toFloat()), dp(EDGE)) }
+    init { background = android.graphics.drawable.InsetDrawable(rounded(color(c), dp(26).toFloat()), edge.left, edge.top, edge.right, edge.bottom) }
 
     override fun onMeasure(ws: Int, hs: Int) {
         val w = MeasureSpec.getSize(ws); val h = MeasureSpec.getSize(hs)
         setMeasuredDimension(w, h)
         val d = resources.displayMetrics.density
-        val iw = (w - 2 * inset).coerceAtLeast(1); val ih = (h - 2 * inset).coerceAtLeast(1)
+        val iw = (w - pad.left - pad.right).coerceAtLeast(1); val ih = (h - pad.top - pad.bottom).coerceAtLeast(1)
         val apps = keys.mapNotNull { Apps[it] }
         val g = folderGrid(apps.size, iw / d, ih / d)
         if (g != made) {
@@ -213,8 +241,8 @@ class FolderTile(c: Context, private val keys: List<String>, private val maxIcon
     }
 
     override fun onLayout(ch: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        val w = (r - l - 2 * inset) / cols; val h = (b - t - 2 * inset) / rows
-        for (i in 0 until childCount) { val x = inset + i % cols * w; val y = inset + i / cols * h; getChildAt(i).layout(x, y, x + w, y + h) }
+        val w = (r - l - pad.left - pad.right).coerceAtLeast(1) / cols; val h = (b - t - pad.top - pad.bottom).coerceAtLeast(1) / rows
+        for (i in 0 until childCount) { val x = pad.left + i % cols * w; val y = pad.top + i / cols * h; getChildAt(i).layout(x, y, x + w, y + h) }
     }
 }
 
