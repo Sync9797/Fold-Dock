@@ -79,6 +79,32 @@ object Pairs {
             (r.left + p.at.right * r.width()).toInt(), (r.top + p.at.bottom * r.height()).toInt()).apply { inset(c.dp(4), c.dp(4)) }
     }
 
+    // ---- In a folder, a pair is one entry among the apps, with all of it in its key ----
+    private const val KEY = "pair:"
+    fun isKey(k: String) = k.startsWith(KEY)
+    fun key(i: Item) = KEY + org.json.JSONObject().put("a", org.json.JSONArray(i.apps)).put("o", i.way).put("n", i.title)
+    fun item(key: String): Item {
+        val o = runCatching { org.json.JSONObject(key.removePrefix(KEY)) }.getOrDefault(org.json.JSONObject())
+        val a = o.optJSONArray("a") ?: org.json.JSONArray()
+        return Item(Item.PAIR, title = o.optString("n"), apps = MutableList(a.length()) { a.getString(it) }).apply { way = o.optString("o") }
+    }
+    /** A folder's entry as something of its own on the home screen. */
+    fun loose(entry: String) = if (isKey(entry)) item(entry) else Item(Item.APP, key = entry)
+    /** [key] without apps that are gone: the same, a smaller pair, a lone app, or nothing. */
+    fun trim(key: String): String? {
+        val i = item(key); val left = i.apps.filter { Apps[it] != null }
+        if (left.size == i.apps.size && left.size > 1) return key
+        if (left.size < 2) return left.firstOrNull()
+        i.apps.clear(); i.apps += left
+        return key(i)
+    }
+    /** Lets a pair be shown wherever a folder shows an app. */
+    fun face(c: Context, key: String): AppInfo? {
+        val i = item(key); val l = i.apps.mapNotNull { Apps[it] }
+        if (l.size < 2) return null
+        return AppInfo(android.content.ComponentName("pair", "pair"), android.os.Process.myUserHandle(), key, name(i), icon(c, i), "", 0).apply { pair = l.map { it.pkg } }
+    }
+
     fun name(i: Item) = i.title.ifEmpty { i.apps.mapNotNull { Apps[it]?.label }.joinToString(" + ") }
 
     fun icon(c: Context, i: Item, tile: Boolean = true): Bitmap {

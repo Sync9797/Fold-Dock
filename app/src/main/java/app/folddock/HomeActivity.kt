@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.LauncherApps
 import android.graphics.Point
+import android.graphics.RectF
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -250,6 +251,8 @@ class HomeActivity : Activity() {
 
     private fun appsChanged() {
         if (!Apps.loaded) return
+        // A restored backup or the taskbar may have changed it since. What is here would otherwise be saved over that.
+        if (layoutSeen != null && dragFrom == null && layout.stored.let { it != null && it != layoutSeen }) { forget(); layout = Layout(this) }
         if (layout.isNew) layout.seed()
         layout.tidy()
         val p = Prefs.of(this)
@@ -528,7 +531,7 @@ class HomeActivity : Activity() {
                 setOnClickListener { Pairs.open(this@HomeActivity, i) }
                 pressable(this, i, null) { itemMenu(this, i) }
             } else if (i.type == Item.FOLDER) {
-                bind(i.title.ifEmpty { "Folder" }, folderBitmap(context, i.apps, !inDock || Prefs.dockLook(context) != "bar"), i.apps.any { Apps[it]?.pkg in Apps.dotted })
+                bind(i.title.ifEmpty { "Folder" }, folderBitmap(context, i.apps, !inDock || Prefs.dockLook(context) != "bar"), i.apps.any { Apps[it]?.dot == true })
                 setOnClickListener { openFolder(i) }
                 pressable(this, i, null) { itemMenu(this, i) }
             } else {
@@ -593,7 +596,7 @@ class HomeActivity : Activity() {
         }
         closeFrame()
         if (v.startDragAndDrop(ClipData.newPlainText("item", ""), shadow, d, View.DRAG_FLAG_OPAQUE)) {
-            if (grid != null) { sorting = grid; grid.lift(d.item.key!!); return }
+            if (grid != null) { sorting = grid; grid.lift(d.item.entry); return }
             if (d.fresh) { carry(false); return }
             if (!d.fresh && d.folder == null) v.alpha = 0.25f
             closeDrawer(false); closeFolder()
@@ -707,12 +710,23 @@ class HomeActivity : Activity() {
         Pairs.edit(this, i, true) { addToHome(i) }
     }
 
+    private fun pairMenu(v: View, i: Item, folder: Item?) {
+        if (Prefs.locked(this)) return
+        showMenu(v, actMenuView(this, Pairs.name(i), listOf(Act(R.drawable.act_edit, "Change pair") {
+            val old = i.entry
+            Pairs.edit(this, i, false) {
+                // In a folder, the entry is the pair, so a changed one takes its place.
+                folder?.apps?.let { l -> val at = l.indexOf(old); if (at >= 0) { if (i.entry in l && i.entry != old) l.removeAt(at) else l[at] = i.entry } }
+                closeFolder(); commit()
+            }
+        }), listOf(Act(R.drawable.act_remove, "Remove pair") { removeItem(i, folder) })) { popup?.dismiss() }, dp(250))
+    }
+
     private fun itemMenu(v: View, i: Item) {
         val free = !Prefs.locked(this)
         val onBar = i.page < 0
         if (i.type == Item.PAIR) {
-            if (free) showMenu(v, actMenuView(this, Pairs.name(i), listOf(Act(R.drawable.act_edit, "Change pair") { Pairs.edit(this, i, false) { commit() } }),
-                listOf(Act(R.drawable.act_remove, "Remove pair") { removeItem(i, null) })) { popup?.dismiss() }, dp(250))
+            pairMenu(v, i, null)
             return
         }
         if (i.type != Item.WIDGET) {
@@ -830,7 +844,7 @@ class HomeActivity : Activity() {
     private fun removeItem(i: Item, folder: Item?) {
         // While dragging, the end of the drag offers the way back.
         val back = if (dragFrom == null) before() else null
-        if (folder != null) folder.apps -= i.key!! else layout.items -= i
+        if (folder != null) folder.apps -= i.entry else layout.items -= i
         doomed += i.stack; removed = true
         closeFolder(); commit()
         back?.let { offer(it) }
@@ -922,9 +936,9 @@ class HomeActivity : Activity() {
     /** Middle of a dock icon means "make a folder", anywhere else means "insert here". */
     private fun dockTarget(d: Drag, l: FloatArray): Pair<Item?, Int> {
         val f = l[0] / dock.cellW
-        val over = layout.bar(barPage).getOrNull(kotlin.math.floor(f).toInt())?.takeIf { it.type != Item.PAIR }
+        val over = layout.bar(barPage).getOrNull(kotlin.math.floor(f).toInt())?.takeIf { it.small || it.type == Item.FOLDER }
         val middle = f - kotlin.math.floor(f) in 0.28f..0.72f
-        val folder = if (middle && d.item.type == Item.APP && over !== d.item) over else null
+        val folder = if (middle && d.item.small && over !== d.item) over else null
         return folder to Math.round(f).coerceIn(0, layout.bar(barPage).size)
     }
 
@@ -932,6 +946,159 @@ class HomeActivity : Activity() {
         g.cellAt(l[0] - (i.w - 1) * g.cellW / 2, l[1] - (i.h - 1) * g.cellH / 2)
 
     private var moved: Item? = null
+
+    // ---- Making way for what is being dragged ----
+
+    /** Things on [grid] that have moved aside for a drag over [area]. Only shown so far: dropping makes it so, and moving on puts them back. */
+    private class Nudge(val page: Int, val area: RectF, val grid: CellGrid, val to: Map<Item, RectF>, val ways: Map<Item, Layout.Way>)
+    private var nudge: Nudge? = null
+    /** The place being hovered over, until things there give way. */
+    private var waiting: Pair<Int, RectF>? = null
+    private var give: Runnable? = null
+
+    private fun areaFor(d: Drag, g: CellGrid, l: FloatArray): RectF {
+        val (x, y) = originCell(g, l, d.item)
+        val w = minOf(d.item.w, g.cols); val h = minOf(d.item.h, g.rows)
+        val cx = x.coerceIn(0, g.cols - w).toFloat(); val cy = y.coerceIn(0, g.rows - h).toFloat()
+        return RectF(cx, cy, cx + w, cy + h)
+    }
+
+    /** What [d] would join if dropped here, a folder or a stack, and whether it is squarely over it. */
+    private fun joins(d: Drag, p: Int, g: CellGrid, l: FloatArray): Pair<Item, Boolean>? {
+        val t = if (d.item.type == Item.WIDGET) stackTarget(d, p, g, l) else if (!d.item.small) null
+            else g.cellAt(l[0], l[1]).let { (x, y) -> layout.at(p, x, y, d.item) }?.takeIf { it.type == Item.FOLDER || it.small }
+        // Something that has stepped aside isn't there to join.
+        if (t == null || nudge?.to?.containsKey(t) == true) return null
+        val r = t.rect()
+        val u = abs((l[0] / g.cellW - r.centerX()) / r.width()); val v = abs((l[1] / g.cellH - r.centerY()) / r.height())
+        val reach = when (t.type) { Item.FOLDER -> 0.36f; Item.WIDGET -> 0.25f; else -> 0.3f }
+        return t to (u < reach && v < reach)
+    }
+
+    /** Pushes things away from the edge the drag came in over. */
+    private fun makeWay(d: Drag, p: Int, g: CellGrid, l: FloatArray, area: RectF): Nudge? {
+        val cx = l[0] / g.cellW; val cy = l[1] / g.cellH
+        val held = RectF(cx - d.item.w / 2f, cy - d.item.h / 2f, cx + d.item.w / 2f, cy + d.item.h / 2f)
+        val first = HashMap<Item, Layout.Way>()
+        val to = layout.push(p, area, d.item) { o ->
+            val r = o.rect()
+            // How far in it is over each edge, on screen. The least is where it came in.
+            val order = listOf(Layout.Way.RIGHT to (held.right - r.left) * g.cellW, Layout.Way.LEFT to (r.right - held.left) * g.cellW,
+                Layout.Way.DOWN to (held.bottom - r.top) * g.cellH, Layout.Way.UP to (r.bottom - held.top) * g.cellH).sortedBy { it.second }.map { it.first }
+            // Keep going the way it already went, or it would jump about.
+            (listOfNotNull(nudge?.ways?.get(o)) + order).distinct().also { first[o] = it.first() }
+        } ?: return null
+        return Nudge(p, area, g, to, first)
+    }
+
+    private fun slide(g: CellGrid, i: Item, to: RectF?) {
+        val v = cellView(g, i) ?: return
+        val r = i.rect()
+        v.animate().cancel()
+        v.animate().translationX(((to?.left ?: r.left) - r.left) * g.cellW).translationY(((to?.top ?: r.top) - r.top) * g.cellH).setDuration(220)
+            .setInterpolator(android.view.animation.DecelerateInterpolator(1.6f)).start()
+    }
+    private fun show(n: Nudge?) {
+        val old = nudge; nudge = n
+        old?.to?.keys?.forEach { if (n == null || n.grid !== old.grid || it !in n.to) slide(old.grid, it, null) }
+        n?.to?.forEach { (i, r) -> slide(n.grid, i, r) }
+    }
+    /** The drag has gone elsewhere. */
+    private fun calm() { hush(); show(null) }
+    private fun hush() { give?.let { main.removeCallbacks(it) }; give = null; waiting = null }
+
+    // ---- Shaking an app over another makes a folder, however hard it is to hold it over the middle ----
+
+    private class Shake(val at: Long, val x: Float, val y: Float, val over: Item?)
+    private val shakes = ArrayDeque<Shake>()
+    /** What the drag was shaken over. It stays put, and dropping goes into a folder with it. */
+    private var shaken: Item? = null
+    /** The folder to open once the drag is over. */
+    private var filled: Item? = null
+
+    /** How often the drag went back and forth lately, along whichever way it did so most. */
+    private fun turns(): Int {
+        val least = dp(12)
+        fun count(of: (Shake) -> Float): Int {
+            var n = 0; var way = 0; var far = of(shakes.first())
+            for (s in shakes) {
+                val v = of(s)
+                if (way == 0) { if (abs(v - far) >= least) { way = if (v > far) 1 else -1; far = v } }
+                else if ((v - far) * way > 0) far = v
+                else if (abs(v - far) >= least) { way = -way; far = v; n++ }
+            }
+            return n
+        }
+        return maxOf(count { it.x }, count { it.y })
+    }
+
+    /** True while the drag is being shaken over something it can share a folder with. */
+    private fun shaking(d: Drag, p: Int, g: CellGrid, l: FloatArray): Boolean {
+        if (!d.item.small) return false
+        val x = l[0] / g.cellW; val y = l[1] / g.cellH
+        shaken?.let { t ->
+            if (t.page == p && t.rect().apply { inset(-0.5f, -0.5f) }.contains(x, y)) return true
+            letGo(); return false
+        }
+        val now = android.os.SystemClock.uptimeMillis()
+        // What stepped aside counts where it is shown and where it was.
+        val over = (nudge?.takeIf { it.page == p }?.to?.entries?.firstOrNull { it.value.contains(x, y) }?.key ?: g.cellAt(l[0], l[1]).let { (cx, cy) -> layout.at(p, cx, cy, d.item) })
+            ?.takeIf { (it.type == Item.FOLDER || it.small) && (it.type == Item.FOLDER || it.entry != d.item.entry) }
+        shakes += Shake(now, l[0], l[1], over)
+        while (now - shakes.first().at > 900) shakes.removeFirst()
+        val n = turns()
+        if (n < 2) return false
+        val t = shakes.mapNotNull { it.over }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: return false
+        if (n >= 3) {
+            shaken = t; calm(); g.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
+            cellView(g, t)?.animate()?.scaleX(1.12f)?.scaleY(1.12f)?.setDuration(140)?.start()
+        }
+        // Nothing gives way in the middle of a shake.
+        hush()
+        return n >= 3
+    }
+    private fun letGo() {
+        shakes.clear()
+        shaken?.let { t -> gridAt(t.page)?.let { cellView(it, t) }?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(140)?.start() }
+        shaken = null
+    }
+
+    private fun dropShaken(d: Drag, p: Int): Boolean {
+        val t = shaken?.takeIf { it.page == p && it in layout.items } ?: return false
+        drop(d, p, t.x to t.y)
+        filled = layout.at(p, t.x, t.y)?.takeIf { it.type == Item.FOLDER }
+        return true
+    }
+
+    private fun hoverPage(d: Drag, p: Int, g: CellGrid, l: FloatArray) {
+        if (shaking(d, p, g, l)) { shaken?.let { t -> g.showHover(t.x, t.y, t.w, t.h) }; return }
+        val area = areaFor(d, g, l)
+        fun mark(r: RectF) = g.showHover(r.left.toInt(), r.top.toInt(), r.width().toInt(), r.height().toInt())
+        if (nudge?.let { it.page == p && it.area == area } == true) { hush(); mark(area); return }
+        val join = joins(d, p, g, l)
+        if (join == null && layout.within(p, area, d.item).isEmpty()) { calm(); mark(area); return }
+        if (join?.second == true) calm()
+        else if (waiting != p to area) {
+            hush(); waiting = p to area
+            // Longer over what it could join, so there is time to get to the middle of it.
+            give = Runnable { give = null; makeWay(d, p, g, l, area)?.let { show(it); clearHover(); mark(area) } }.also { main.postDelayed(it, if (join != null) 450 else 120) }
+        }
+        join?.first?.let { t -> g.showHover(t.x, t.y, t.w, t.h) } ?: mark(area)
+    }
+
+    /** Drops [d] where things have made way, or can. False when it should join something or just find a free place. */
+    private fun dropNudged(d: Drag, p: Int, g: CellGrid, l: FloatArray): Boolean {
+        val area = areaFor(d, g, l)
+        val n = nudge?.takeIf { it.page == p && it.area == area }
+            ?: if (joins(d, p, g, l) != null || layout.within(p, area, d.item).isEmpty()) return false else makeWay(d, p, g, l, area) ?: return false
+        val i = d.item; val exact = i.frame
+        if (d.folder != null) d.folder.apps.remove(i.entry); layout.items -= i
+        layout.shift(n.to)
+        i.page = p; i.x = area.left.toInt(); i.y = area.top.toInt()
+        layout.items += i
+        if (exact != null) layout.setRect(i, exact.apply { offsetTo(area.left, area.top) })
+        return true
+    }
 
     private fun onDrag(e: DragEvent): Boolean {
         val d = e.localState as? Drag ?: return false
@@ -943,7 +1110,7 @@ class HomeActivity : Activity() {
             }
             DragEvent.ACTION_DRAG_LOCATION -> {
                 sorting?.let { g ->
-                    if (g.holds(e.x, e.y)) { g.move(d.item.key!!, e.x, e.y); return true }
+                    if (g.holds(e.x, e.y)) { g.move(d.item.entry, e.x, e.y); return true }
                     if (Prefs.locked(this) && d.folder != null) return true
                     // Dragged out: from here on it goes to the home screen, or first to the list if the folder is in the drawer.
                     sorting = null; g.settle()
@@ -959,17 +1126,16 @@ class HomeActivity : Activity() {
                 if (side != edge) { edge = side; main.removeCallbacks(turnPage); if (side != 0) main.postDelayed(turnPage, 500) }
                 clearHover()
                 val over = overRemove(e.x, e.y)
+                if (over) { calm(); letGo() }
                 remove.alpha = if (over) 1f else 0.75f
                 if (!over) locate(e.x, e.y)?.let { (p, g, l) ->
                     if (p < 0) {
+                        calm(); letGo()
                         if (d.item.type != Item.WIDGET) dockTarget(d, l).let { (f, at) -> if (f != null) g.showHover(f.x, 0, 1, 1) else g.showInsert(at) }
                         return true
                     }
-                    stackTarget(d, p, g, l)?.let { t -> g.showHover(t.x, t.y, t.w, t.h); return true }
-                    val (cx, cy) = originCell(g, l, d.item)
-                    if (d.item.type == Item.APP) layout.at(p, cx, cy)?.takeIf { it.type == Item.FOLDER }?.let { t -> g.showHover(t.x, t.y, t.w, t.h); return true }
-                    g.showHover(cx.coerceAtMost((g.cols - d.item.w).coerceAtLeast(0)), cy.coerceAtMost((g.rows - d.item.h).coerceAtLeast(0)), d.item.w, d.item.h)
-                }
+                    hoverPage(d, p, g, l)
+                } ?: calm()
             }
             DragEvent.ACTION_DROP -> {
                 sorting?.let { g ->
@@ -986,17 +1152,21 @@ class HomeActivity : Activity() {
                 else locate(e.x, e.y)?.let { (p, g, l) -> 
                     val onto = if (p < 0) null else stackTarget(d, p, g, l)
                     if (p < 0) dropInDock(d, l)
+                    else if (dropShaken(d, p)) Unit
+                    else if (dropNudged(d, p, g, l)) { if (d.item.type == Item.WIDGET || d.item.w * d.item.h > 1) moved = d.item }
                     else if (onto != null) { layout.items -= d.item; onto.stack = onto.stack + d.item.stack; onto.widget = d.item.widget }
                     else { drop(d, p, originCell(g, l, d.item)); if (d.item.type == Item.WIDGET || d.item.w * d.item.h > 1) moved = d.item } }
             }
             DragEvent.ACTION_DRAG_ENDED -> {
                 sorting?.settle(); sorting = null; if (carrying) putDown()
+                hush(); nudge = null; shaken = null; shakes.clear()
                 edge = 0; main.removeCallbacks(turnPage); extraPage = false
                 remove.visibility = View.GONE; clearHover(); commit()
                 dragFrom?.let { offer(it, if (removed) null else if (d.fresh) "Added" else "Moved") }; dragFrom = null
                 // A widget or large folder that was just moved keeps its handles, to be resized where it landed.
                 if (moved === d.item && d.item in layout.items && d.item.page >= 0) pager.post { if (gridAt(d.item.page) != null) openFrame(d.item) }
                 moved = null
+                filled?.let { f -> pager.post { if (f in layout.items && folderPanel == null) openFolder(f) } }; filled = null
             }
         }
         return true
@@ -1016,23 +1186,23 @@ class HomeActivity : Activity() {
         val (folder, at) = dockTarget(d, l)
         if (folder != null) { drop(d, barPage, folder.x to 0); return }
         if (!layout.dockInsert(d.item, at, barPage)) { Toast.makeText(this, "The dock is full", Toast.LENGTH_SHORT).show(); return }
-        d.folder?.apps?.remove(d.item.key)
+        d.folder?.apps?.remove(d.item.entry)
     }
 
     private fun drop(d: Drag, p: Int, cell: Pair<Int, Int>) {
         val i = d.item
         val (x, y) = cell
         val target = layout.at(p, x, y, i)
-        fun detach() { d.folder?.apps?.remove(i.key); layout.items -= i }
-        if (i.type == Item.APP && target?.type == Item.FOLDER) {
+        fun detach() { d.folder?.apps?.remove(i.entry); layout.items -= i }
+        if (i.small && target?.type == Item.FOLDER) {
             if (target === d.folder) return
             detach()
-            if (i.key!! !in target.apps) target.apps += i.key
-        } else if (i.type == Item.APP && target?.type == Item.APP) {
-            if (target.key == i.key) return
+            if (i.entry !in target.apps) target.apps += i.entry
+        } else if (i.small && target?.small == true) {
+            if (target.entry == i.entry) return
             detach()
             layout.items -= target
-            layout.items += Item(Item.FOLDER, p, target.x, target.y, apps = mutableListOf(target.key!!, i.key!!))
+            layout.items += Item(Item.FOLDER, p, target.x, target.y, apps = mutableListOf(target.entry, i.entry))
         } else {
             val spot = layout.nearest(p, x, y, i.w, i.h, i)
             if (spot == null) { Toast.makeText(this, "No room here", Toast.LENGTH_SHORT).show(); return }
@@ -1055,10 +1225,10 @@ class HomeActivity : Activity() {
         val grid = SortGrid(this, cols)
         f.apps.mapNotNull { Apps[it] }.forEach { a ->
             val v = IconView(this, dp(56), true, false)
-            v.bind(a.label, a.icon, a.pkg in Apps.dotted, Apps.counts[a.pkg] ?: 0)
+            v.bind(a.label, a.icon, a.dot, Apps.counts[a.pkg] ?: 0)
             v.setOnClickListener { Apps.launch(this, a, v); closeFolder() }
-            val item = Item(Item.APP, key = a.key)
-            pressable(v, item, f) { appMenu(v, a, item, f, fresh = false) }
+            val item = Pairs.loose(a.key)
+            pressable(v, item, f) { if (item.type == Item.PAIR) pairMenu(v, item, f) else appMenu(v, a, item, f, fresh = false) }
             grid.add(a.key, v)
         }
         val card = LinearLayout(this).apply {
@@ -1070,7 +1240,7 @@ class HomeActivity : Activity() {
                 addTextChangedListener(object : android.text.TextWatcher {
                     override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
                     override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                    override fun afterTextChanged(s: android.text.Editable?) { f.title = s.toString(); this@HomeActivity.layout.save() }
+                    override fun afterTextChanged(s: android.text.Editable?) { f.title = s.toString(); this@HomeActivity.layout.save(); layoutSeen = this@HomeActivity.layout.stored }
                 })
             }, LinearLayout.LayoutParams(-1, dp(48)))
             addView(ScrollView(context).apply { addView(grid) },

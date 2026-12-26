@@ -137,6 +137,9 @@ data class AppInfo(
     val label: String, val icon: Bitmap, val category: String, val installed: Long,
 ) {
     val pkg: String get() = component.packageName
+    /** Set when this stands for an app pair in a folder: the packages it opens. */
+    var pair: List<String> = emptyList()
+    val dot get() = if (pair.isEmpty()) pkg in Apps.dotted else pair.any { it in Apps.dotted }
 }
 
 /** Installed apps with rendered icons. Loaded off the main thread, observed on it. */
@@ -150,7 +153,10 @@ object Apps {
     private val main = Handler(Looper.getMainLooper())
     private var started = false
 
-    operator fun get(key: String?) = byKey[key]
+    /** An app, or a pair kept in a folder, which has a key of its own. */
+    operator fun get(key: String?): AppInfo? = if (key != null && Pairs.isKey(key)) pairs[key] ?: ctx?.let { c -> Pairs.face(c, key)?.also { pairs[key] = it } } else byKey[key]
+    private val pairs = HashMap<String, AppInfo>()
+    private var ctx: Context? = null
     fun byPackage(pkg: String) = all.firstOrNull { it.pkg == pkg && it.user == Process.myUserHandle() }
     fun observe(l: () -> Unit) { listeners += l }
     fun unobserve(l: () -> Unit) { listeners -= l }
@@ -160,7 +166,7 @@ object Apps {
     fun setDots(m: Map<String, Int>, numbers: Boolean) { val n = if (numbers) m else emptyMap(); val d = m.keys.toSet(); if (d != dotted || n != counts) { dotted = d; counts = n; listeners.toList().forEach { it() } } }
 
     fun start(c: Context) {
-        val ctx = c.applicationContext
+        val ctx = c.applicationContext; this.ctx = ctx
         if (started) { if (look(ctx) != drawnLook) reload(ctx); return }
         started = true
         ctx.getSystemService(LauncherApps::class.java).registerCallback(object : LauncherApps.Callback() {
@@ -202,13 +208,14 @@ object Apps {
                 }
             }.sortedBy { it.label.lowercase() }
             main.post {
-                all = list; byKey = list.associateBy { it.key }; loaded = true
+                all = list; byKey = list.associateBy { it.key }; pairs.clear(); loaded = true
                 listeners.toList().forEach { it() }
             }
         }
     }
 
     fun launch(c: Context, app: AppInfo, from: View? = null) {
+        if (app.pair.isNotEmpty()) { Pairs.open(c, Pairs.item(app.key)); return }
         val p = Prefs.of(c)
         p.edit().putInt("n_${app.key}", p.getInt("n_${app.key}", 0) + 1).apply()
         val opts = from?.let { ActivityOptions.makeClipRevealAnimation(it, 0, 0, it.width, it.height) }?.toBundle()
@@ -298,6 +305,10 @@ class Item(
     var way = ""
     /** A folder big enough to show its apps, rather than an icon. */
     val enlarged get() = type == FOLDER && page >= 0 && (frame?.let { it.width() > 1.3f || it.height() > 1.3f } ?: (w * h > 1))
+    /** An app or a pair: what can go in a folder. */
+    val small get() = type == APP || type == PAIR
+    /** What a folder stores for this. */
+    val entry get() = if (type == PAIR) Pairs.key(this) else key!!
     fun rect() = frame?.let { RectF(it) } ?: RectF(x.toFloat(), y.toFloat(), (x + w).toFloat(), (y + h).toFloat())
 
     /** The widgets here. A stack lists them all in [apps], and [widget] is the one on top. */
@@ -441,6 +452,56 @@ class Layout(private val c: Context) {
         return old
     }
 
+    /** Which way something is pushed. */
+    enum class Way { LEFT, RIGHT, UP, DOWN }
+    private fun hits(a: RectF, b: RectF) = a.left < b.right - 0.02f && b.left < a.right - 0.02f && a.top < b.bottom - 0.02f && b.top < a.bottom - 0.02f
+    /** What on [page] lies in [area], apart from [i]. */
+    fun within(page: Int, area: RectF, i: Item?) = stacked(page).filter { it !== i && hits(it.rect(), area) }
+
+    /**
+     * Where things on [page] would go to clear [area] for [i], without moving them yet. Each is pushed the first of its
+     * [ways] that has room, taking along what is behind it, or else goes to the nearest free place. Null when the page is too full.
+     */
+    fun push(page: Int, area: RectF, i: Item, ways: (Item) -> List<Way>): Map<Item, RectF>? {
+        val all = stacked(page).filter { it !== i }
+        val start = all.associateWith { it.rect() }
+        fun shove(o: Item, by: RectF, way: Way, at: MutableMap<Item, RectF>): Boolean {
+            val r = RectF(at.getValue(o))
+            when (way) {
+                Way.LEFT -> r.offset(by.left - r.right, 0f); Way.RIGHT -> r.offset(by.right - r.left, 0f)
+                Way.UP -> r.offset(0f, by.top - r.bottom); Way.DOWN -> r.offset(0f, by.bottom - r.top)
+            }
+            // Things on the grid stay on it, even when what pushes them isn't.
+            if (o.frame == null) r.offsetTo(if (way == Way.LEFT) floor(r.left + 0.02f) else ceil(r.left - 0.02f), if (way == Way.UP) floor(r.top + 0.02f) else ceil(r.top - 0.02f))
+            if (r.left < -0.02f || r.top < -0.02f || r.right > cols + 0.02f || r.bottom > rows + 0.02f) return false
+            at[o] = r
+            // What already overlapped was put that way on purpose.
+            return all.filter { it !== o && hits(at.getValue(it), r) && !hits(start.getValue(it), start.getValue(o)) }.all { !hits(at.getValue(it), r) || shove(it, r, way, at) }
+        }
+        var now: Map<Item, RectF> = start
+        for (o in all.filter { hits(start.getValue(it), area) }) {
+            if (!hits(now.getValue(o), area)) continue
+            val pushed = ways(o).firstNotNullOfOrNull { w ->
+                now.toMutableMap().takeIf { m -> shove(o, area, w, m) && m.none { (k, r) -> r != start[k] && hits(r, area) } }
+            }
+            now = pushed ?: run {
+                val from = now.getValue(o); val w = ceil(from.width() - 0.02f).toInt(); val h = ceil(from.height() - 0.02f).toInt()
+                val spot = (0..rows - h).flatMap { y -> (0..cols - w).map { x -> RectF(x.toFloat(), y.toFloat(), x + from.width(), y + from.height()) } }
+                    .filter { r -> !hits(r, area) && now.none { (k, v) -> k !== o && hits(v, r) } }
+                    .minByOrNull { (it.left - from.left) * (it.left - from.left) + (it.top - from.top) * (it.top - from.top) } ?: return null
+                now + (o to spot)
+            }
+        }
+        return now.filter { (k, r) -> r != start[k] }
+    }
+
+    /** Carries out a [push]. */
+    fun shift(to: Map<Item, RectF>) {
+        val (loose, grid) = to.entries.partition { it.key.frame != null }
+        grid.forEach { (o, r) -> o.x = Math.round(r.left); o.y = Math.round(r.top) }
+        loose.forEach { (o, r) -> setRect(o, r) }
+    }
+
     /** Everything on a page, back to front. */
     fun stacked(page: Int) = items.filter { it.page == page && it.type != Item.BLANK }.sortedBy { it.z }
 
@@ -496,10 +557,14 @@ class Layout(private val c: Context) {
         for (i in items.toList()) {
             if (i.type == Item.APP && ready && Apps[i.key] == null) items -= i
             if (i.type == Item.FOLDER || i.type == Item.PAIR) {
-                if (ready) i.apps.removeAll { Apps[it] == null }
+                if (ready) {
+                    // A pair in a folder can lose an app too, and one app left is just that app.
+                    val left = i.apps.mapNotNull { k -> if (Pairs.isKey(k)) Pairs.trim(k) else k.takeIf { Apps[it] != null } }.distinct()
+                    if (left != i.apps) { i.apps.clear(); i.apps += left }
+                }
                 if (i.apps.size < 2) {
                     items -= i
-                    i.apps.firstOrNull()?.let { items += Item(Item.APP, i.page, i.x, i.y, key = it) }
+                    i.apps.firstOrNull()?.let { items += Pairs.loose(it).apply { page = i.page; x = i.x; y = i.y } }
                 }
             }
         }

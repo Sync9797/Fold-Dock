@@ -417,7 +417,7 @@ class SettingsActivity : Activity() {
     private fun editFolder(i: Item, save: () -> Unit) {
         AlertDialog.Builder(this).setTitle(i.title.ifEmpty { "Folder" }).setItems(arrayOf("Rename", "Choose apps")) { _, n ->
             if (n == 0) ask("Rename folder", i.title) { i.title = it; save() }
-            else pick("Apps in the folder", Apps.visible(this), i.apps.toSet()) { p ->
+            else pick("Apps in the folder", i.apps.filter { Pairs.isKey(it) }.mapNotNull { Apps[it] } + Apps.visible(this), i.apps.toSet()) { p ->
                 if (p.size < 2) Toast.makeText(this, "A folder needs at least two apps", Toast.LENGTH_SHORT).show()
                 // Keep the order of those already there.
                 else { val keys = p.map { it.key }; val kept = i.apps.filter { it in keys }; i.apps.clear(); i.apps += kept + (keys - kept.toSet()); save() }
