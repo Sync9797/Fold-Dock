@@ -38,12 +38,13 @@ object Calc {
 /** Things outside FoldDock that the search bar and gestures can open. */
 object Actions {
     private const val GOOGLE = "com.google.android.googlequicksearchbox"
+    private const val DUCK = "com.duckduckgo.mobile.android"
     private const val FINDER = "com.samsung.android.app.galaxyfinder"
 
     val names = linkedMapOf(
         "none" to "Nothing", "notifications" to "Notifications", "quick_settings" to "Quick settings", "lock" to "Lock screen",
-        "search" to "FoldDock search", "drawer" to "All apps", "finder" to "Samsung Finder", "google" to "Google search", "discover" to "Google Discover",
-        "voice" to "Google voice", "lens" to "Google Lens", "recents" to "Recent apps", "screenshot" to "Screenshot",
+        "search" to "FoldDock search", "drawer" to "All apps", "finder" to "Samsung Finder", "google" to "Google search", "duck" to "DuckDuckGo search", "discover" to "Google Discover",
+        "voice" to "Google voice", "lens" to "Google Lens", "ai_select" to "Samsung AI Select", "recents" to "Recent apps", "screenshot" to "Screenshot",
     )
 
     private fun go(c: Context, vararg tries: Intent) = tries.any { i ->
@@ -53,6 +54,14 @@ object Actions {
     // Google shows both searches in one window. Starting afresh keeps the last one from coming back instead.
     fun google(c: Context) = go(c, Intent("android.search.action.GLOBAL_SEARCH").setPackage(GOOGLE).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK),
         Intent(Intent.ACTION_WEB_SEARCH), Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com")))
+    fun hasDuck(c: Context) = c.packageManager.getLaunchIntentForPackage(DUCK) != null
+    /** DuckDuckGo's app, or its page in the browser when the app isn't there. With [text], straight to the results. */
+    fun duck(c: Context, text: String = ""): Boolean {
+        val page = Uri.parse("https://duckduckgo.com/").let { if (text.isEmpty()) it else it.buildUpon().appendQueryParameter("q", text).build() }
+        val app = if (text.isEmpty()) listOfNotNull(Intent("$DUCK.NEW_SEARCH").setPackage(DUCK), c.packageManager.getLaunchIntentForPackage(DUCK))
+            else listOf(Intent(Intent.ACTION_VIEW, page).setPackage(DUCK))
+        return go(c, *app.toTypedArray(), Intent(Intent.ACTION_VIEW, page))
+    }
     /** Google's own full-screen Discover page. Embedding it is reserved for system launchers. */
     fun discover(c: Context, o: android.os.Bundle?) = listOf(Intent("com.android.launcher3.WINDOW_OVERLAY").setPackage(GOOGLE),
         c.packageManager.getLaunchIntentForPackage(GOOGLE)).filterNotNull().any { i ->

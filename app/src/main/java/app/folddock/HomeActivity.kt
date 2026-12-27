@@ -391,7 +391,7 @@ class HomeActivity : Activity() {
 
     private var insets = android.graphics.Insets.NONE
 
-    /** Google on the left; Samsung Finder, or our own app search, on the right. */
+    /** Google or DuckDuckGo on the left; Samsung Finder, or our own app search, on the right. */
     private fun searchBar() = LinearLayout(this).apply {
         val tint = getColor(android.R.color.system_accent2_600)
         fun pill() = LinearLayout(context).apply {
@@ -401,23 +401,31 @@ class HomeActivity : Activity() {
             background = rounded(tint and 0xFFFFFF or ((if (blurred) 0x59 else 0x99) shl 24), dp(27).toFloat()).apply { setStroke(dp(1), 0x40FFFFFF) }
         }
         fun button(icon: Int, label: String, go: () -> Unit) = ImageView(context).apply {
-            setImageResource(icon); contentDescription = label; setPadding(dp(12), dp(12), dp(12), dp(12)); setOnClickListener { go() }
+            setImageResource(icon); contentDescription = label; setPadding(dp(8), dp(14), dp(8), dp(14)); setOnClickListener { go() }
         }
         val s = dp(50)
         val show = Prefs.searchBar(context)
         if (show != "apps") addView(pill().apply {
-            contentDescription = "Google search"; setOnClickListener { act("google") }
-            addView(button(R.drawable.ic_google, "Google search") { act("google") }, LinearLayout.LayoutParams(s, s))
-            addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
-            addView(button(R.drawable.ic_mic, "Voice search") { act("voice") }, LinearLayout.LayoutParams(s, s))
-            addView(button(R.drawable.ic_lens, "Google Lens") { act("lens") }, LinearLayout.LayoutParams(s, s).apply { marginEnd = dp(6) })
-        }, LinearLayout.LayoutParams(0, -1, 1.65f).apply { if (show == "both") marginEnd = dp(14) })
+            val duck = Prefs.duck(context)
+            contentDescription = if (duck) "DuckDuckGo search" else "Google search"; setOnClickListener { act("web") }
+            addView(ImageView(context).apply { setImageResource(R.drawable.sec_web) }, LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginStart = dp(12) })
+            addView(TextView(context).apply {
+                text = if (duck) "Duck" else "Google"; setTextColor(-1); setPadding(dp(8), 0, 0, 0); maxLines = 1; gravity = Gravity.CENTER_VERTICAL
+                // Large text on a narrow screen shrinks rather than losing letters.
+                setAutoSizeTextTypeUniformWithConfiguration(9, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }, LinearLayout.LayoutParams(0, -1, 1f))
+            val b = dp(if (resources.configuration.screenWidthDp < 380) 38 else 44)
+            addView(button(R.drawable.ic_mic, "Voice search") { act("voice") }, LinearLayout.LayoutParams(b, s))
+            addView(button(R.drawable.ic_lens, "Google Lens") { act("lens") }, LinearLayout.LayoutParams(b, s).apply { marginEnd = dp(4) })
+        }, LinearLayout.LayoutParams(0, -1, 1.8f).apply { if (show == "both") marginEnd = dp(10) })
         val samsung = Prefs.of(context).getString("right_search", "finder") == "finder" && Actions.hasFinder(context)
         if (show != "google") addView(pill().apply {
             gravity = Gravity.CENTER; setOnClickListener { act(if (samsung) "finder" else "search") }
             addView(ImageView(context).apply { setImageResource(R.drawable.ic_finder) }, LinearLayout.LayoutParams(dp(24), dp(24)))
             addView(TextView(context).apply {
-                text = if (samsung) "Finder" else "Apps"; textSize = 16f; setTextColor(-1); setPadding(dp(12), 0, dp(4), 0)
+                text = if (samsung) "Finder" else "Apps"; setTextColor(-1); setPadding(dp(8), 0, dp(2), 0); maxLines = 1
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_DIP, 16f * minOf(resources.configuration.fontScale, 1f))
             })
         }, LinearLayout.LayoutParams(0, -1, 1f))
     }
@@ -428,9 +436,12 @@ class HomeActivity : Activity() {
 
     private fun act(name: String) {
         val ok: Boolean = when (name) {
+            "web" -> if (Prefs.duck(this)) Actions.duck(this) else Actions.google(this)
             "google" -> Actions.google(this)
+            "duck" -> Actions.duck(this)
             "voice" -> Actions.voice(this)
             "lens" -> Actions.lens(this)
+            "ai_select" -> AiSelect.open(this) || return AiSelect.sorry(this)
             "finder" -> Actions.finder(this) || true.also { openDrawer(); drawer.showKeyboard() }
             "search" -> true.also { openDrawer(); drawer.showKeyboard() }
             "drawer" -> true.also { openDrawer() }

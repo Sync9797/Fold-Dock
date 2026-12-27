@@ -1,3 +1,11 @@
+## 0.23
+- All apps and the other sections now have an order each. All apps starts as A to Z, and the other sections put the apps you use most first. Change either under Settings, App drawer
+- Most used now follows what you use lately. An opening counts half as much after two weeks, and apps opened in split screen, app pairs and pop-ups count too
+- Search with Google or DuckDuckGo: choose under Settings, Search and Google. DuckDuckGo opens its app, or your browser if the app isn't installed. The search bar shows a globe and the name of your choice
+- On Samsung phones, the taskbar can have a button for AI Select, beside the Apps button. Turn it on under Settings, Taskbar. Gestures can open it too
+- The taskbar no longer closes by itself the first time you open it after FoldDock restarts
+- The licences of the open source software in FoldDock are under Settings, Updates
+
 ## 0.22
 - Scroll by letter: in All apps, brush up or down the right edge of the screen. The letters appear under your finger, the list follows, and the apps with that letter stand out. Turn it off under Settings, App drawer
 

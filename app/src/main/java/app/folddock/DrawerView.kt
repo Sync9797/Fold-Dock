@@ -237,7 +237,7 @@ class DrawerView(
                 PopupMenu(context, v, android.view.Gravity.END).apply {
                     val t = tab
                     if (t != null) menu.add("Edit this section").setOnMenuItemClickListener { settings("section:$t"); true }
-                    menu.add("Sort apps").setOnMenuItemClickListener { sortCard(); true }
+                    menu.add(if (t == null) "Sort apps" else "Sort sections").setOnMenuItemClickListener { sortCard(); true }
                     if (overWallpaper) menu.add("New folder").setOnMenuItemClickListener {
                         choose(DrawerFolder("", mutableListOf())); true
                     }
@@ -552,9 +552,11 @@ class DrawerView(
 
     private fun sortCard() {
         val over = parent as? FrameLayout ?: return
-        val now = Prefs.sort(context)
-        show(over, menuView(context, Prefs.sorts.map { (k, s) -> (if (k == now) "$s  ✓" else s) to {
-            closeFolder(); Prefs.of(context).edit().putString("sort", k).apply(); list.scrollToPosition(0); changed()
+        // For what is showing: all apps, or the sections.
+        val all = tab == null
+        val now = if (all) Prefs.sort(context) else Prefs.sortIn(context)
+        show(over, menuView(context, (if (all) Prefs.sorts else Prefs.sortsIn).map { (k, s) -> (if (k == now) "$s  ✓" else s) to {
+            closeFolder(); Prefs.of(context).edit().putString(if (all) "sort" else "sort_in", k).apply(); list.scrollToPosition(0); changed()
         } }))
     }
 
@@ -615,6 +617,7 @@ class DrawerView(
 
     private fun webSearch() {
         if (search.text.isBlank()) return
+        if (Prefs.duck(context)) { Actions.duck(context, search.text.toString().trim()); return }
         runCatching {
             context.startActivity(Intent(Intent.ACTION_WEB_SEARCH).putExtra(SearchManager.QUERY, search.text.toString())
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -639,7 +642,7 @@ class DrawerView(
         if (paged && (if (thumb) room else list).height > 0) pageRows = rowsThatFit()
         if (q.isEmpty()) {
             val away = if (searching || filling != null) emptySet() else folders.flatMap { it.apps }.toSet()
-            shown = Apps.sorted(context).filter { it.key !in away && (tab == null || section(it) == tab) }
+            shown = Apps.sorted(context, if (tab == null) Prefs.sort(context) else Prefs.sortIn(context)).filter { it.key !in away && (tab == null || section(it) == tab) }
             val top = if (tab == null && !paged && Prefs.sort(context) != "used") Apps.mostUsed(context, cols) else emptyList()
             entries = if (top.isEmpty()) emptyList() else if (Prefs.sort(context) == "category") top else top + ""
             entries = entries + if (tab == null && !paged && Prefs.sort(context) == "category")

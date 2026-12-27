@@ -143,13 +143,17 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         if (pkg in homes || cls.contains("Recents")) {
             homeLast = pkg == homeNow() && !cls.contains("Recents")
             // Recents also opens mid-swipe. Keep the bar up and wait to see where focus lands.
-            if (SystemClock.uptimeMillis() < armedUntil) { main.removeCallbacks(settle); main.postDelayed(settle, SETTLE_MS) }
+            if (SystemClock.uptimeMillis() < armedUntil) { main.removeCallbacks(settle)
+                // Recents is slow to come and go when it hasn't been used for a while.
+                main.postDelayed(settle, if (backAt > 0 && SystemClock.uptimeMillis() - backAt < WARM_MS) SETTLE_MS else SLOW_SETTLE_MS) }
             // The system launcher also reports bare helper windows, some time after a swipe home. Only a real screen counts.
             else if (!cls.startsWith("android.")) { hideBar(); if (pkg == homeNow() && !cls.contains("Recents")) setHome(true) }
         } else if (pkg != "com.android.systemui" && pkg != "android") {
-            val back = pkg == front && SystemClock.uptimeMillis() < armedUntil
-            if (back) { main.removeCallbacks(settle); armedUntil = 0; if (bar == null) showBar() else touchTimer() }
-            else if (pkg != front) { cancelPending(); hideBar() }
+            // Any app coming back this soon is the one the swipe began in. [front] can't tell: it is empty after a restart,
+            // and may name a helper window that has since closed.
+            val back = SystemClock.uptimeMillis() < armedUntil
+            if (back) { backAt = SystemClock.uptimeMillis(); main.removeCallbacks(settle); armedUntil = 0; if (bar == null) showBar() else touchTimer() }
+            else if (front != null && pkg != front) { cancelPending(); hideBar() }
             front = pkg; homeLast = false; setHome(false)
             // Screens can belong to helper packages; only real apps count as recent.
             if (Apps.byPackage(pkg) != null) {
@@ -251,6 +255,8 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
     }
 
     private var armedUntil = 0L
+    /** When a swipe last ended back in its app. */
+    private var backAt = 0L
     private var dismissedAt = 0L
     /** True when this touch is also what closed an open taskbar. */
     private fun again() = SystemClock.uptimeMillis() - dismissedAt < 1500
@@ -325,10 +331,13 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         val row = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(8), dp(14), dp(8)) }
         val most0 = if (ctx.isInner) 48f else 42f
         var size = most0; var gap = 5f
+        val apps = Prefs.of(ctx).getBoolean("bar_apps", true)
+        val select = Prefs.of(ctx).getBoolean("bar_select", false)
+        val tools = (if (apps) 1 else 0) + if (select) 1 else 0
         /** Makes everything on a page small enough for [n] icons to fit without scrolling, down to a size that can still be tapped. */
         fun fit(n: Int, line: Boolean = false) {
             val room = wm.maximumWindowMetrics.bounds.width() / ctx.resources.displayMetrics.density - 32 - 28 - 4 -
-                (if (Prefs.of(ctx).getBoolean("bar_apps", true)) 60 else 0) - if (line) 13 else 0
+                (if (tools > 0) 8 + 52 + 44 * (tools - 1) else 0) - if (line) 13 else 0
             val each = room / n.coerceAtLeast(1)
             gap = if (each >= most0 + 10) 5f else if (each >= 40) 3f else 2f
             size = (each - 2 * gap).coerceIn(28f, most0)
@@ -337,9 +346,12 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
 
         val all = ImageView(ctx).apply {
             setImageResource(R.drawable.ic_apps); setColorFilter(pal.accent); contentDescription = "All apps"
-            frost(this, 30)
-            setPadding(dp(14), dp(14), dp(14), dp(14))
             setOnClickListener { hideBar(); showPanel() }
+        }
+        val ai = ImageView(ctx).apply {
+            setImageResource(R.drawable.ic_select); setColorFilter(pal.accent); contentDescription = "AI Select"
+            // The bar goes first, so that it isn't in the picture.
+            setOnClickListener { hideBar(); main.postDelayed({ if (!AiSelect.open(ctx)) AiSelect.sorry(ctx) }, 350) }
         }
         val layout = Layout(ctx)
         val pinned = layout.dockItems
@@ -432,7 +444,13 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
             frost(this, 34); addView(row)
         }
         val line = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL; clipToPadding = false; clipChildren = false }
-        if (Prefs.of(ctx).getBoolean("bar_apps", true)) line.addView(all, LinearLayout.LayoutParams(ctx.dp(52), ctx.dp(52)).apply { marginEnd = ctx.dp(8) })
+        // The buttons share one round piece of glass, a little closer together than they'd be apart.
+        if (tools > 0) line.addView(LinearLayout(ctx).apply {
+            frost(this, 30)
+            val both = tools > 1
+            if (apps) { all.setPadding(dp(14), dp(14), dp(if (both) 8 else 14), dp(14)); addView(all, LinearLayout.LayoutParams(ctx.dp(if (both) 46 else 52), ctx.dp(52))) }
+            if (select) { ai.setPadding(dp(if (both) 12 else 14), dp(14), dp(14), dp(14)); addView(ai, LinearLayout.LayoutParams(ctx.dp(if (both) 50 else 52), ctx.dp(52))) }
+        }, LinearLayout.LayoutParams(-2, ctx.dp(52)).apply { marginEnd = ctx.dp(8) })
         // The dots sit inside the bar, or they'd be lost over the app behind it.
         line.addView(FrameLayout(ctx).apply {
             addView(scroll); addView(dots, FrameLayout.LayoutParams(ctx.dp(60), ctx.dp(9), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
@@ -634,6 +652,8 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         private const val TAG = "FoldDock"
         /** Recents held this long means the swipe really was for recents. */
         private const val SETTLE_MS = 700L
+        private const val SLOW_SETTLE_MS = 1300L
+        private const val WARM_MS = 300_000L
         /** How long after a system-claimed swipe the app regaining focus still counts as a half swipe. */
         private const val ARMED_MS = 3000L
         var instance: TaskbarService? = null; private set

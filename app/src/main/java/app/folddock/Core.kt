@@ -24,6 +24,9 @@ import java.util.concurrent.Executors
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.log2
+import kotlin.math.pow
+import kotlin.math.roundToInt
 
 fun Context.dp(v: Number): Int = (v.toFloat() * resources.displayMetrics.density + 0.5f).toInt()
 fun View.dp(v: Number): Int = context.dp(v)
@@ -81,6 +84,8 @@ object Prefs {
     fun dockLook(c: Context) = of(c).getString("dock_look", if (of(c).getBoolean("show_dock", true)) "clear" else "off")!!
     /** Which searches the home screen offers: "both", "google", "apps" or "off". */
     fun searchBar(c: Context) = of(c).getString("search_bar", if (of(c).getBoolean("show_search", true)) "both" else "off")!!
+    /** Web searches go to DuckDuckGo instead of Google. */
+    fun duck(c: Context) = of(c).getString("search_with", "google") == "duck"
     /** Size and typeface of app names. */
     fun nameSize(c: Context) = 12f * of(c).getInt("name_size", 100) / 100
     val fonts = linkedMapOf("" to "Phone's own", "sans-serif-medium" to "Medium", "sans-serif-light" to "Light", "sans-serif-condensed" to "Condensed",
@@ -94,7 +99,11 @@ object Prefs {
     fun reshape(c: Context) = of(c).getBoolean("reshape", true)
     fun reshapePack(c: Context) = of(c).getBoolean("reshape_pack", false)
     val sorts = linkedMapOf("az" to "A to Z", "za" to "Z to A", "used" to "Most used first", "new" to "Newest first", "category" to "Grouped by section")
+    /** The order of all apps. */
     fun sort(c: Context) = of(c).getString("sort", "az")!!
+    /** The order within each section. */
+    fun sortIn(c: Context) = of(c).getString("sort_in", "used")!!
+    val sortsIn = LinkedHashMap(sorts).apply { remove("category") }
     fun paged(c: Context) = of(c).getString("drawer", "vertical") == "pages"
     private fun canBlur(c: Context) = c.getSystemService(android.view.WindowManager::class.java).isCrossWindowBlurEnabled
     /** Blur behind the drawer in pixels, or 0 where the phone has window blurs off (some do in power saving). */
@@ -263,11 +272,10 @@ object Apps {
     fun launch(c: Context, app: AppInfo, from: View? = null) {
         if (app.pin) { Pins.open(c, app); return }
         if (app.pair.isNotEmpty()) { Pairs.open(c, Pairs.item(app.key)); return }
-        val p = Prefs.of(c)
-        p.edit().putInt("n_${app.key}", p.getInt("n_${app.key}", 0) + 1).apply()
         val opts = from?.let { ActivityOptions.makeClipRevealAnimation(it, 0, 0, it.width, it.height) }?.toBundle()
         try {
             c.getSystemService(LauncherApps::class.java).startMainActivity(app.component, app.user, null, opts)
+            Usage.count(c, app)
         } catch (e: Exception) {
             Toast.makeText(c, "Couldn't open ${app.label}", Toast.LENGTH_SHORT).show()
         }
@@ -292,6 +300,7 @@ object Apps {
         try {
             c.startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 .setComponent(app.component).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), opts)
+            Usage.count(c, app)
         } catch (e: Exception) { launch(c, app) }
     }
 
@@ -303,6 +312,7 @@ object Apps {
     /** Opens two apps in split screen, [first] on the left or top. [side] is where the second goes, one of [SplitActivity]'s, or 0 for the phone's choice. [over] float on top. */
     fun launchSplit(c: Context, first: AppInfo, second: AppInfo, side: Int = 0, over: List<AppInfo> = emptyList()) {
         if (first.key == second.key) { launch(c, second); return }
+        Usage.count(c, first); Usage.count(c, second)
         // One UI's own way in, where it has been set up. It only splits left and right, so the rest go the long way.
         if (c.isInner && side != SplitActivity.BOTTOM && Panes.can(c, listOf(first, second))) {
             val app = c.applicationContext
@@ -325,11 +335,11 @@ object Apps {
     fun visible(c: Context): List<AppInfo> { val h = hidden(c); return all.filter { it.key !in h } }
 
     /** Drawer apps in the order chosen in settings. */
-    fun sorted(c: Context): List<AppInfo> {
+    fun sorted(c: Context, order: String = Prefs.sort(c)): List<AppInfo> {
         val p = Prefs.of(c)
-        return when (Prefs.sort(c)) {
+        return when (order) {
             "za" -> visible(c).reversed()
-            "used" -> visible(c).sortedByDescending { p.getInt("n_${it.key}", 0) }
+            "used" -> visible(c).sortedByDescending { Usage.rank(p, it) }
             "new" -> visible(c).sortedByDescending { it.installed }
             "category" -> {
                 val on = Sections.list(c).filter { it.on }.map { it.id }
@@ -342,7 +352,7 @@ object Apps {
 
     fun mostUsed(c: Context, n: Int): List<AppInfo> {
         val p = Prefs.of(c)
-        return visible(c).map { it to p.getInt("n_${it.key}", 0) }.filter { it.second > 0 }
+        return visible(c).map { it to Usage.rank(p, it) }.filter { it.second > 0 }
             .sortedByDescending { it.second }.take(n).map { it.first }
     }
 }
@@ -646,5 +656,32 @@ class Layout(private val c: Context) {
             .distinct().mapNotNull { Apps.byPackage(it) }
         wanted.take(dock).forEachIndexed { i, a -> items += Item(Item.APP, Item.DOCK, i, 0, key = a.key) }
         save()
+    }
+}
+
+/**
+ * Which apps are opened most from FoldDock, kept on the phone only. An opening counts half as much after two weeks, so the order
+ * follows what is used now.
+ */
+object Usage {
+    private const val HALF = 14 * 86_400_000.0
+    private const val FINE = 1000
+    /** Up to 0.22 this was a plain number of openings. Those count as if made on this day. */
+    private const val PLAIN = 100_000
+    private const val THEN = 1_798_329_600_000
+
+    /**
+     * One number per app: the time at which a single opening would be worth as much as all of them, in half-lives. Everything
+     * fades alike, so these never need to be brought up to date to be compared.
+     */
+    fun rank(p: SharedPreferences, a: AppInfo): Int {
+        val v = p.getInt("n_${a.key}", 0)
+        return if (v in 1 until PLAIN) ((THEN / HALF + log2(v.toDouble())) * FINE).toInt() else v
+    }
+    fun count(c: Context, a: AppInfo) {
+        if (a.pin || a.pair.isNotEmpty()) return
+        val p = Prefs.of(c); val now = System.currentTimeMillis() / HALF; val was = rank(p, a) / FINE.toDouble()
+        val next = if (was <= 0) now else maxOf(was, now).let { it + log2(1 + 2.0.pow(minOf(was, now) - it)) }
+        p.edit().putInt("n_${a.key}", (next * FINE).roundToInt()).apply()
     }
 }

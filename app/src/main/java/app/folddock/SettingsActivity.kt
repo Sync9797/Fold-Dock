@@ -254,6 +254,10 @@ class SettingsActivity : Activity() {
             .setOnClickListener { Updater.check(this) }
         val sw = Switch(this).apply { isChecked = Updater.onStart(context); setOnCheckedChangeListener { _, v -> Updater.setOnStart(context, v) } }
         row("Check when settings open", "A few times a day at most. Updates come from FoldDock's GitHub page, and nothing about you is sent", sw).setOnClickListener { sw.toggle() }
+        row("Open source licences", "The free software and icons FoldDock is built with", null).setOnClickListener {
+            AlertDialog.Builder(this).setTitle("Open source licences").setMessage(assets.open("licenses.txt").bufferedReader().use { it.readText() })
+                .setPositiveButton("OK", null).show()
+        }
     }
 
     private fun setupPage() {
@@ -450,8 +454,8 @@ class SettingsActivity : Activity() {
         barWidget = 0; fill()
     }
 
-    private fun searchChoice() = choice("Search bar", "search_bar", Prefs.searchBar(this), linkedMapOf("both" to "Google and Finder or apps",
-        "google" to "Google only", "apps" to "Finder or apps only", "off" to "Hidden"))
+    private fun searchChoice() = choice("Search bar", "search_bar", Prefs.searchBar(this), linkedMapOf("both" to "Web and Finder or apps",
+        "google" to "Web only", "apps" to "Finder or apps only", "off" to "Hidden"))
 
     private fun iconsPage() {
         newCard()
@@ -550,8 +554,9 @@ class SettingsActivity : Activity() {
         newCard()
         choice("Apps start from", "drawer_from", "bottom", linkedMapOf("bottom" to "The bottom, near your thumb", "top" to "The top"))
         choice("Scrolling", "drawer", "vertical", linkedMapOf("vertical" to "Up and down", "pages" to "Left and right pages"))
-        choice("Order", "sort", "az", Prefs.sorts)
-        toggle("Scroll by letter", "letters", true, "In All apps, brush up or down the right edge. Works when the order is A to Z or Z to A")
+        choice("Order in All apps", "sort", "az", Prefs.sorts)
+        choice("Order in the other sections", "sort_in", "used", Prefs.sortsIn)
+        toggle("Scroll by letter", "letters", true, "In All apps, brush up or down the right edge. Works when its order is A to Z or Z to A")
         toggle("Open the keyboard straight away", "auto_keys", false, "Ready to type as soon as the drawer opens")
         toggle("Section tabs", "categories", true, "Swipe sideways to move between them when scrolling up and down")
         newCard()
@@ -571,6 +576,7 @@ class SettingsActivity : Activity() {
         head("On the bar")
         toggle("Second page", "bar_two", true, "Swipe sideways on the dock or taskbar for more apps, or one wide widget. Fill it from the home screen. Over other apps the taskbar always opens on the first page")
         toggle("Apps button", "bar_apps", true, "Opens all your apps. A solid dock shows it too")
+        if (AiSelect.here(this)) { toggle("AI Select button", "bar_select", false, "Opens Samsung's AI Select, from beside the Apps button"); selectRows() }
         stepper("Recent apps", "recents", 3, 0..8, 1, "", "The last apps you used, after the divider")
         toggle("Recent apps on their own page", "recents_page", true, "On the cover screen, swipe sideways on the taskbar to see them")
     }
@@ -587,11 +593,33 @@ class SettingsActivity : Activity() {
     private fun searchPage() {
         head("Search bar")
         searchChoice()
+        choice("Search the web with", "search_with", "google", linkedMapOf("google" to "Google", "duck" to "DuckDuckGo")) { fill() }
+        if (Prefs.duck(this)) row("About DuckDuckGo", (if (Actions.hasDuck(this)) "Opens the DuckDuckGo app" else "The DuckDuckGo app isn't on this phone, so searches open in your browser") +
+            ". The microphone and camera buttons still use Google", null)
         choice("App search button opens", "right_search", "finder", linkedMapOf("finder" to "Samsung Finder", "apps" to "FoldDock search"))
         finderRow()
         head("Far left of the Home screen")
         gesture("Swipe right on the first page", "left", "discover")
         row("About Discover", "Google opens as its own screen. It no longer lets other launchers place Discover inside a home page", null)
+    }
+
+    /** As with Finder, the way in differs between One UI versions. */
+    private fun selectRows() {
+        val names = AiSelect.ways(this).map { it.name }
+        val now = Prefs.of(this).getString("select_via", "")!!.takeIf { it in names }.orEmpty()
+        row("How AI Select opens", if (names.isEmpty()) "Samsung Capture is on this phone, but shows no way to open AI Select" else "If the wrong thing opens, or nothing does, try these one by one. ${names.size} found",
+            if (names.isEmpty()) null else text(now.ifEmpty { "Automatic" }, 15f, pal.accent).apply { maxWidth = dp(150) }).setOnClickListener {
+            if (names.isNotEmpty()) AlertDialog.Builder(this).setTitle("Tap one to try it")
+                .setSingleChoiceItems((listOf("Automatic") + names).toTypedArray(), names.indexOf(now) + 1) { d, i ->
+                    Prefs.of(this).edit().putString("select_via", if (i == 0) "" else names[i - 1]).apply()
+                    d.dismiss(); fill()
+                    if (!AiSelect.open(this)) AiSelect.sorry(this)
+                }.show()
+        }
+        row("Copy AI Select details", "If nothing opens it, this copies the names of Samsung Capture's screens, to help fix it", null).setOnClickListener {
+            getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("AI Select", AiSelect.details(this)))
+            Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
+        }
     }
 
     /** Finder's entry point differs between One UI versions, so let the owner of the phone find it. */

@@ -60,8 +60,12 @@ pop-up window (drop in the middle).
 | `Pairs.kt` | App pairs, two to four apps behind one icon, and Samsung's three-way split |
 | `ShizukuHelp.kt` | Asks Shizuku for the two permissions that split needs |
 | `AutoBackup.kt` | Backups saved by themselves to a chosen folder |
+| `LetterWave.kt` | The letters along the right edge of all apps |
+| `Pins.kt` | Shortcuts other apps put on the home screen |
+| `WhatsNew.kt` | Tells what changed after an update |
 | `Updater.kt` | Finds new versions on GitHub and installs them. The only use of the internet |
-| `Smart.kt` | Calculator, Discover, Google and Samsung Finder launching |
+| `AiSelect.kt` | Finding and opening Samsung's AI Select |
+| `Smart.kt` | Calculator, Discover, Google, DuckDuckGo and Samsung Finder launching |
 | `Icons.kt` | Icon shapes, icon packs, themed icons |
 | `Core.kt` | App list, saved layouts, mirroring, preferences |
 
@@ -71,7 +75,18 @@ pop-up window (drop in the middle).
 - Samsung's three-way split needs the `DUMP` and `PACKAGE_USAGE_STATS` permissions, which only Shizuku or `adb` can grant. FoldDock uses them for that alone. Without them, the third app floats.
 - Pop-up windows need the phone to support freeform windows. Samsung does; stock Android has it off.
 - Google only lets system launchers place Discover inside a home page, so it opens as its own screen.
+- Samsung doesn't document how to open AI Select either. FoldDock looks through Samsung Capture's shortcuts, services and screens for it, and the Taskbar settings let you pick one.
 - Samsung doesn't document how to open Finder. Since One UI 6 it is a search screen inside One UI Home, so that is tried first. If it fails, pick a screen under Search and Google, or use Copy Finder details there.
 - The drawer blur uses Android's window blur, which some phones turn off, for example in power saving.
+
+## Credits and licences
+
+FoldDock is built with AndroidX, Kotlin, kotlinx.coroutines, Guava's ListenableFuture and some Material icons (Apache 2.0), and the Shizuku API (MIT).
+Their licences ship with the app, in [`licenses.txt`](app/src/main/assets/licenses.txt), and are shown under Settings → Updates.
+
+Two public projects showed how One UI behaves where Samsung doesn't document it: [MultiTasker](https://github.com/JustBuddy/multitasker) for the split screen
+commands, and [sesl-androidx](https://github.com/tribalfs/sesl-androidx) for the blur. No code was taken from either.
+
+Google, DuckDuckGo, Samsung and other names and logos belong to their owners. FoldDock is not made or endorsed by them.
 
 Debug with `adb logcat -s FoldDock`.
