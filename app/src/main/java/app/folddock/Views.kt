@@ -46,6 +46,43 @@ class IconView(c: Context, private val maxIcon: Int, showLabel: Boolean, onWallp
     private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = DOT }
     private var iconSize = maxIcon
 
+    /** Asked when a finger comes down here: what swiping up does, or null for nothing. */
+    var up: ((android.view.MotionEvent) -> (() -> Unit)?)? = null
+    private var swipe: (() -> Unit)? = null
+    private var ux = 0f; private var uy = 0f; private var going = false
+    override fun performLongClick(): Boolean { swipe = null; return super.performLongClick() }
+    override fun performLongClick(x: Float, y: Float): Boolean { swipe = null; return super.performLongClick(x, y) }
+
+    /** Whatever holds this scrolls or opens the app list on a swipe up, so it has to wait until the swipe turns out to be something else. */
+    override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean {
+        when (e.actionMasked) {
+            android.view.MotionEvent.ACTION_DOWN -> {
+                swipe = up?.invoke(e); going = false; ux = e.rawX; uy = e.rawY
+                if (swipe != null) parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            android.view.MotionEvent.ACTION_POINTER_DOWN -> if (swipe != null && !going) letGo()
+            android.view.MotionEvent.ACTION_MOVE -> swipe?.let { go ->
+                val by = uy - e.rawY; val dx = kotlin.math.abs(e.rawX - ux); val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+                if (!going && (dx > slop || kotlin.math.abs(by) > slop)) {
+                    if (by <= dx * 1.3f) letGo() else {
+                        going = true
+                        val c = android.view.MotionEvent.obtain(e).apply { action = android.view.MotionEvent.ACTION_CANCEL }
+                        super.dispatchTouchEvent(c); c.recycle()
+                    }
+                }
+                if (going && by > dp(32)) { swipe = null; performHapticFeedback(android.view.HapticFeedbackConstants.GESTURE_END); go() }
+            }
+        }
+        if (going) {
+            // It follows a little, so that the swipe is felt.
+            val over = e.actionMasked == android.view.MotionEvent.ACTION_UP || e.actionMasked == android.view.MotionEvent.ACTION_CANCEL
+            if (over) { going = false; swipe = null; animate().translationY(0f).setDuration(140).start() } else translationY = -(uy - e.rawY).coerceIn(0f, dp(32).toFloat()) / 2
+            return true
+        }
+        return super.dispatchTouchEvent(e)
+    }
+    private fun letGo() { swipe = null; parent?.requestDisallowInterceptTouchEvent(false) }
+
     init {
         gravity = Gravity.CENTER_HORIZONTAL
         maxLines = 1

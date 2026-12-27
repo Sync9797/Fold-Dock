@@ -134,11 +134,11 @@ object Pairs {
         val w = i.way.takeIf { it in ways(l.size) } ?: ""
         when {
             w == "beside" || w == "above" || w == "grid" -> Apps.launchPopups(c, l, places(w, l.size, c.isInner))
-            real(w) && c.isInner && Panes.can(c, l.take(3)) -> Panes.open(c, l, w)
+            real(w) && c.isInner && Panes.can(c, l.take(3)) -> { TaskbarService.instance?.splitting(i); Panes.open(c, l, w) }
             // Without real panes, the nearest thing is two split with the rest over them.
-            w == "columns" || real(w) && c.isInner -> Apps.launchSplit(c, l[0], l[1], SplitActivity.RIGHT, l.drop(2))
-            w == "rows" -> Apps.launchSplit(c, l[0], l[1], SplitActivity.BOTTOM, l.drop(2))
-            else -> Apps.launchSplit(c, l[0], l[1], 0, l.drop(2))
+            w == "columns" || real(w) && c.isInner -> Apps.launchSplit(c, l[0], l[1], SplitActivity.RIGHT, l.drop(2), i)
+            w == "rows" -> Apps.launchSplit(c, l[0], l[1], SplitActivity.BOTTOM, l.drop(2), i)
+            else -> Apps.launchSplit(c, l[0], l[1], 0, l.drop(2), i)
         }
     }
 
@@ -341,16 +341,44 @@ object Panes {
      * What the panes on screen are showing. Not the list of open apps, where those from a split that was
      * left earlier still count as split. Null when the phone won't say.
      */
-    private fun shown(): List<String>? {
+    private fun shown() = now()?.map { it.pkg }
+
+    /** One part of a split: the packages of its screens, front one first, and where it is. */
+    class Pane(val all: MutableList<String>, val at: Rect) { val pkg get() = all.first() }
+    private val name = Regex("ActivityRecord\\{\\S+ u\\d+ (\\S+)/")
+    private val place = Regex("winConfig=\\{ ?mBounds=Rect\\((-?\\d+), (-?\\d+) - (-?\\d+), (-?\\d+)\\)")
+
+    fun now(): List<Pane>? {
         val out = dumpsys("activity", "activities") ?: return null
         if ("* Task{" !in out || " visible=" !in out) return null
-        val l = ArrayList<String>(); var pane = false
+        val l = ArrayList<Pane>()
+        // The part being read, and whether its place is still to come.
+        var pane: Pane? = null; var inside = false; var placed = false
         for (line in out.lineSequence()) {
-            if ("* Task{" in line) pane = "type=standard" in line && " visible=true" in line && line.contains("mode=multi-window", true)
+            if ("* Task{" in line) { pane = null; inside = "type=standard" in line && " visible=true" in line && line.contains("mode=multi-window", true) }
             // Its front screen comes first.
-            else if (pane && "* Hist " in line) { Regex("ActivityRecord\\{\\S+ u\\d+ (\\S+)/").find(line)?.let { l += it.groupValues[1] }; pane = false }
+            else if (inside && "* Hist " in line) name.find(line)?.groupValues?.get(1)?.let { p ->
+                pane?.all?.add(p) ?: Pane(mutableListOf(p), Rect()).let { pane = it; l += it; placed = false }
+            }
+            else if (inside && !placed && "mOverrideConfig=" in line) place.find(line)?.let { m ->
+                val (x, y, r, b) = m.destructured; pane?.at?.set(x.toInt(), y.toInt(), r.toInt(), b.toInt()); placed = true
+            }
         }
         return l
+    }
+
+    /** The parts of a split in the order [Pairs.places] has them, and which of [Pairs.ways] it is. */
+    fun shape(l: List<Pane>): Pair<List<Pane>, String> {
+        val across = l.sortedWith(compareBy({ it.at.left }, { it.at.top }))
+        val columns = l.map { it.at.left }.distinct().size; val rows = l.map { it.at.top }.distinct().size
+        return when {
+            l.size == 2 && columns == 2 -> across to "columns"
+            l.size == 2 -> l.sortedBy { it.at.top } to if (rows == 2) "rows" else ""
+            l.size > 3 -> across to ""
+            columns == 3 -> across to "three"
+            columns == 2 -> across to if (across[0].at.left == across[1].at.left) "right" else "left"
+            else -> l.sortedBy { it.at.top } to ""
+        }
     }
 
     /** False when the phone doesn't know the command, null when it never answered. */
@@ -380,9 +408,9 @@ object Panes {
         b.setMessage("Samsung keeps its three-way split for its own launcher. FoldDock can use it with two extra permissions, given once.\n\n" +
             (if (shizuku) "Shizuku can give them now, or run" else "With the Shizuku app, this is one tap. Without it, run") +
             " these on a computer, with USB debugging on and the phone plugged in:\n\n$lines\n\n" +
-            "They let FoldDock read the phone's system status and which apps are used. FoldDock only uses them to open the split, and keeps nothing. Uninstalling FoldDock undoes them.")
+            "They let FoldDock read the phone's system status and which apps are used. FoldDock only uses them to open the split, and to see which apps are split so the taskbar can list them together. It keeps nothing. Uninstalling FoldDock undoes them.")
             .setNeutralButton("Copy commands") { _, _ -> a.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Commands", lines)) }
-        if (shizuku) b.setPositiveButton("Use Shizuku") { _, _ -> ShizukuHelp.grant(a, then) }.setNegativeButton("Cancel", null) else b.setPositiveButton("OK", null)
+        if (shizuku) b.setPositiveButton("Use Shizuku") { _, _ -> ShizukuHelp.grant(a, needs, "Three-way split is ready", then) }.setNegativeButton("Cancel", null) else b.setPositiveButton("OK", null)
         b.show()
     }
 }

@@ -56,7 +56,12 @@ class DrawerView(
         set(v) { field = v; pad() }
     private object Blank
     /** The section last looked at, which is where the drawer opens next time. */
-    private companion object { var last: String? = null }
+    private companion object {
+        var last: String? = null
+        val finder: java.util.concurrent.ExecutorService = java.util.concurrent.Executors.newSingleThreadExecutor()
+        /** What was typed last. Only that is worth looking for. */
+        @Volatile var asking = ""
+    }
 
     /** Apps ticked for a group action, or null when not selecting. */
     private var picked: LinkedHashSet<String>? = null
@@ -67,6 +72,17 @@ class DrawerView(
     var onAddHome: ((List<AppInfo>) -> Unit)? = null
     /** A folder was held. */
     var onFolder: ((DrawerFolder, View) -> Unit)? = null
+    /** What swiping up on an app does, if anything. */
+    var onSwipe: ((AppInfo) -> (() -> Unit)?)? = null
+    private fun swipes(v: IconView, a: AppInfo) {
+        // At the right edge, a swipe is for the letters.
+        v.up = { if (picked != null || edge && starts.isNotEmpty() && open == null) null else onSwipe?.invoke(a) }
+    }
+    /** What was found besides apps, and what was searched for then. */
+    private var finds: List<Find> = emptyList()
+    private var findsFor = ""
+    /** Where pages turn sideways, those go in a short list above them instead. */
+    private val short = LinearLayout(c).apply { orientation = VERTICAL; visibility = GONE; setPadding(dp(10), 0, dp(10), dp(4)) }
     private val tray = LinearLayout(c)
     private val count = TextView(c)
     private var pageRows = 5
@@ -130,7 +146,8 @@ class DrawerView(
                 override fun afterTextChanged(s: Editable?) = refresh()
             })
             setOnEditorActionListener { _, _, _ ->
-                shown.firstOrNull()?.takeIf { text.isNotBlank() }?.let { if (selecting) tick(it) else onLaunch(it, this) } ?: webSearch()
+                shown.firstOrNull()?.takeIf { text.isNotBlank() }?.let { if (selecting) tick(it) else onLaunch(it, this) }
+                    ?: finds.firstOrNull()?.takeIf { findsFor == text.toString().trim() }?.let { pickFind(it) } ?: webSearch()
                 true
             }
         }
@@ -165,6 +182,7 @@ class DrawerView(
         if (!thumb) {
             addView(beyond)
             addView(none)
+            addView(short)
             tabs.setPadding(dp(16), 0, dp(16), dp(8))
             addView(HorizontalScrollView(c).apply { isHorizontalScrollBarEnabled = false; addView(tabs) })
             addView(shelf, LayoutParams(-1, dp(98)))
@@ -184,7 +202,7 @@ class DrawerView(
             // The folders and section bar can take some of its height as it opens. It should still start at its start.
             list.addOnLayoutChangeListener { _, _, t, _, b, _, ot, _, ob -> if (b - t != ob - ot && lm.findFirstVisibleItemPosition() == 0) list.post { lm.scrollToPositionWithOffset(0, 0) } }
             lm.spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
-                override fun getSpanSize(p: Int) = if (entries.getOrNull(p) is String) cols else 1
+                override fun getSpanSize(p: Int) = if (entries.getOrNull(p).let { it is String || it is Find }) cols else 1
             }
             list.layoutManager = lm
             list.clipToPadding = false
@@ -247,7 +265,7 @@ class DrawerView(
             }
         }
         body.addView(head, LayoutParams(-1, dp(64)))
-        body.addView(beyond); body.addView(none)
+        body.addView(beyond); body.addView(none); body.addView(short)
         body.addView(shelf, LayoutParams(-1, dp(98)))
         body.addView(list, LayoutParams(-1, -2))
         if (paged) body.addView(dots, LayoutParams(-1, dp(24)))
@@ -520,6 +538,7 @@ class DrawerView(
             val v = icon()
             v.bind(a.label, a.icon, listOf(a), true)
             v.setOnClickListener { onLaunch(a, v); closeFolder() }
+            swipes(v, a)
             v.setOnLongClickListener { onLong(a, v); true }
             grid.add(a.key, v)
         }
@@ -664,15 +683,47 @@ class DrawerView(
         }
         val sum = Calc.eval(q)
         beyond.visibility = if (q.isEmpty() || selecting) GONE else VISIBLE
-        none.visibility = if (sum != null || q.isNotEmpty() && shown.isEmpty()) VISIBLE else GONE
         none.text = if (sum != null) "= $sum   ·   tap to copy" else "Search the web for “$q”"
         if (thumb && !paged) entries = fromBottom(entries)
+        lookFurther(if (selecting || asked != null) "" else q)
+        none.visibility = if (sum != null || q.isNotEmpty() && shown.isEmpty() && finds.isEmpty()) VISIBLE else GONE
         findLetters(q.isEmpty())
         if (thumb && paged) list.layoutParams = list.layoutParams.apply {
             height = ((shown.size + cols - 1) / cols).coerceIn(if (shelf.visibility == VISIBLE) 0 else 1, pageRows) * dp(96)
         }
         adapter.notifyDataSetChanged()
         dots.count = adapter.itemCount
+    }
+
+    /** Finds things besides apps. Those from before stay until the new ones are there, so nothing jumps while typing. */
+    private fun lookFurther(q: String) {
+        if (q.length < 2 || !Finds.any(context)) { finds = emptyList(); findsFor = "" }
+        else if (q != findsFor) {
+            val c = context.applicationContext; asking = q
+            finder.execute {
+                if (asking != q) return@execute
+                val l = Finds.look(c, q)
+                post { if (search.text.toString().trim() == q && !selecting && asked == null) { finds = l; findsFor = q; refresh() } }
+            }
+        }
+        if (!paged) entries = entries + finds
+        else { short.removeAllViews(); finds.take(3).forEach { f -> short.addView(findRow().also { showFind(it, f) }) }; short.visibility = if (finds.isEmpty()) GONE else VISIBLE }
+    }
+    private fun pickFind(f: Find) { hideKeyboard(); if (f.go(context)) onLeave() else android.widget.Toast.makeText(context, "That didn't open", android.widget.Toast.LENGTH_SHORT).show() }
+    private fun findRow() = LinearLayout(context).apply {
+        gravity = android.view.Gravity.CENTER_VERTICAL; setPadding(dp(14), dp(6), dp(14), dp(6)); layoutParams = RecyclerView.LayoutParams(-1, dp(56))
+        android.util.TypedValue().also { context.theme.resolveAttribute(android.R.attr.selectableItemBackground, it, true) }.resourceId.let { if (it != 0) setBackgroundResource(it) }
+        addView(ImageView(context), LayoutParams(dp(36), dp(36)).apply { marginEnd = dp(16) })
+        addView(LinearLayout(context).apply {
+            orientation = VERTICAL
+            fun line(size: Float, color: Int) = addView(TextView(context).apply { textSize = size; setTextColor(color); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END })
+            line(16f, pal.text); line(12f, pal.faint)
+        }, LayoutParams(0, -2, 1f))
+    }
+    private fun showFind(v: LinearLayout, f: Find) {
+        (v.getChildAt(0) as ImageView).setImageDrawable(f.icon)
+        (v.getChildAt(1) as ViewGroup).let { (it.getChildAt(0) as TextView).text = f.title; (it.getChildAt(1) as TextView).text = f.sub }
+        v.setOnClickListener { pickFind(f) }
     }
 
     /** The list runs upwards here: headings go after their apps, and a part-filled row leans right, towards the thumb. */
@@ -808,6 +859,16 @@ class DrawerView(
         lm.scrollToPositionWithOffset(first + whole * cols, (from - tall / 2f - (at - whole) * tall).toInt())
     }
 
+    /** Whether [x], [y] is beside this sheet, level with its letters. In this view's own terms. */
+    fun edgeAt(x: Float, y: Float) = open == null && starts.isNotEmpty() && x >= width && listBox().let { y > it.top && y < it.bottom }
+    /** Brushes from out there. */
+    fun brushBeside(x: Float, y: Float, over: Boolean) {
+        if (over) { endBrush(); return }
+        if (starts.isEmpty()) return
+        if (!wave.brushing) hideKeyboard()
+        brush(x.coerceAtMost(width.toFloat()), y)
+    }
+
     private fun endBrush() {
         wave.end(); if (letter == null) return
         letter = null
@@ -913,6 +974,7 @@ class DrawerView(
         v.bind(a.label, a.icon, listOf(a), true)
         v.picked = picked?.contains(a.key); v.app = a.key; if (v === target) unmark()
         v.setOnClickListener { if (picked != null) tick(a) else onLaunch(a, v) }
+        swipes(v, a)
         v.setOnLongClickListener { if (picked != null) tick(a) else onLong(a, v); true }
     }
 
@@ -934,20 +996,21 @@ class DrawerView(
 
     private inner class AppsAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         override fun getItemCount() = entries.size
-        override fun getItemViewType(p: Int) = when (entries[p]) { is String -> 1; Blank -> 2; else -> 0 }
+        override fun getItemViewType(p: Int) = when (entries[p]) { is String -> 1; Blank -> 2; is Find -> 3; else -> 0 }
         override fun onCreateViewHolder(parent: ViewGroup, type: Int): RecyclerView.ViewHolder {
             val v: View = if (type == 1) LinearLayout(context).apply {
                 orientation = VERTICAL; setPadding(dp(14), dp(8), dp(14), dp(8))
                 addView(View(context).apply { setBackgroundColor(pal.raised) }, LayoutParams(-1, dp(1)))
                 addView(TextView(context).apply { textSize = 14f; setTextColor(pal.accent); setPadding(0, dp(10), 0, 0) })
                 layoutParams = RecyclerView.LayoutParams(-1, -2)
-            } else if (type == 2) View(context).apply { layoutParams = RecyclerView.LayoutParams(-1, dp(98)) } else icon().apply { layoutParams = RecyclerView.LayoutParams(-1, dp(98)) }
+            } else if (type == 3) findRow() else if (type == 2) View(context).apply { layoutParams = RecyclerView.LayoutParams(-1, dp(98)) } else icon().apply { layoutParams = RecyclerView.LayoutParams(-1, dp(98)) }
             return object : RecyclerView.ViewHolder(v) {}
         }
 
         override fun onBindViewHolder(h: RecyclerView.ViewHolder, p: Int) {
             when (val e = entries[p]) {
                 is AppInfo -> bind(h.itemView as IconView, e)
+                is Find -> showFind(h.itemView as LinearLayout, e)
                 is String -> ((h.itemView as LinearLayout).getChildAt(1) as TextView).apply {
                     text = e; visibility = if (e.isEmpty()) GONE else VISIBLE
                 }

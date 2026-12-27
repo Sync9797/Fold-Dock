@@ -26,7 +26,7 @@ others). It puts an invisible strip on the bottom edge:
 - **The very bottom edge**: belongs to Android. FoldDock sees the start of the swipe, then loses it, and
   shows the taskbar only if the same app gets focus back.
 
-It cannot read screen content (`canRetrieveWindowContent=false`). The internet is only used to look for updates on GitHub.
+It cannot read screen content (`canRetrieveWindowContent=false`). Contacts are only read if you turn them on for the app search, and stay on the phone. The internet is only used to look for updates on GitHub.
 
 It works with any default launcher: Settings → Just the taskbar. FoldDock doesn't have to be the home app.
 
@@ -58,7 +58,10 @@ pop-up window (drop in the middle).
 | `Resize.kt` | The sliders shown under the home screen while it is resized |
 | `Glass.kt` | Samsung's own blur, where the phone has it |
 | `Pairs.kt` | App pairs, two to four apps behind one icon, and Samsung's three-way split |
-| `ShizukuHelp.kt` | Asks Shizuku for the two permissions that split needs |
+| `ShizukuHelp.kt` | Asks Shizuku for the permissions that split and the repair need |
+| `Repair.kt` | Turns the taskbar's switch off and on again when Android has stopped it |
+| `SwipeUp.kt` | A second action for each icon, by swiping up on it |
+| `Finds.kt` | Contacts, app shortcuts and phone settings in the app search |
 | `AutoBackup.kt` | Backups saved by themselves to a chosen folder |
 | `LetterWave.kt` | The letters along the right edge of all apps |
 | `Pins.kt` | Shortcuts other apps put on the home screen |
@@ -72,7 +75,8 @@ pop-up window (drop in the middle).
 ## Known limits
 
 - Android has no public way to choose the split direction (side by side or stacked). App pairs use an undocumented option that Samsung phones read; others choose for themselves.
-- Samsung's three-way split needs the `DUMP` and `PACKAGE_USAGE_STATS` permissions, which only Shizuku or `adb` can grant. FoldDock uses them for that alone. Without them, the third app floats.
+- Samsung's three-way split needs the `DUMP` and `PACKAGE_USAGE_STATS` permissions, which only Shizuku or `adb` can grant. FoldDock uses them for that, and to notice splits it didn't open itself, so they can be among the recent apps. Without them, the third app floats, and only splits opened from FoldDock are listed.
+- Android sometimes stops an accessibility service while its switch stays on. With `WRITE_SECURE_SETTINGS`, granted the same way, FoldDock can turn its own switch off and on again. It is used for nothing else.
 - Pop-up windows need the phone to support freeform windows. Samsung does; stock Android has it off.
 - Google only lets system launchers place Discover inside a home page, so it opens as its own screen.
 - Samsung doesn't document how to open AI Select either. FoldDock looks through Samsung Capture's shortcuts, services and screens for it, and the Taskbar settings let you pick one.

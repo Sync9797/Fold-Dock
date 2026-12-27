@@ -231,7 +231,15 @@ class SettingsActivity : Activity() {
         @Suppress("DEPRECATION")
         startActivityForResult(getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_HOME), 1)
     }
-    private fun taskbarStep() = step("Taskbar service", if (TaskbarService.stuck(this)) "It's switched on, but Android has stopped it. Turn FoldDock taskbar off and on again"
+    private fun repair() = Repair.run(this) { ok ->
+        if (!isDestroyed) { Toast.makeText(this, if (ok) "The taskbar works again" else "That didn't help. Turn its switch off and on again", Toast.LENGTH_LONG).show(); fill() }
+    }
+    private fun repairRow() {
+        if (Repair.ready(this)) toggle("Repair itself", "self_repair", true, "If Android stops the taskbar, FoldDock turns its switch off and on again")
+        else step("Repair itself", "Optional. Android sometimes stops the taskbar. With one permission, from Shizuku or a computer, FoldDock can start it again", false) { Repair.explain(this) { fill() } }
+    }
+    private fun taskbarStep() = if (TaskbarService.stuck(this) && Repair.on(this)) step("Taskbar service", "It's switched on, but Android has stopped it. Tap to start it again", false) { repair() }
+        else step("Taskbar service", if (TaskbarService.stuck(this)) "It's switched on, but Android has stopped it. Turn FoldDock taskbar off and on again"
         else "Accessibility access, needed to draw over other apps. If the switch is greyed " +
         "out, open Setup → App info, then ⋮ → Allow restricted settings", taskbarOn()) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
     private fun dotsStep() = step("Notification access", "Lets FoldDock see which apps have notifications", dotsOn()) {
@@ -262,7 +270,7 @@ class SettingsActivity : Activity() {
 
     private fun setupPage() {
         newCard()
-        homeStep(); taskbarStep(); dotsStep()
+        homeStep(); taskbarStep(); repairRow(); dotsStep()
         if (Panes.samsung) step("Three apps side by side", "Optional. Lets app pairs use Samsung's three-way split, set up with Shizuku or a computer", Panes.ready(this)) { Panes.explain(this) { fill() } }
         step("App info", "Permissions and restricted settings", null) {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
@@ -568,6 +576,8 @@ class SettingsActivity : Activity() {
         head("Show the taskbar")
         toggle("On the inner screen", "taskbar_inner", true)
         toggle("On the cover screen", "taskbar_cover", true)
+        barOffRow()
+        repairRow()
         head("Opening and closing")
         stepper("Swipe area height", "strip_extra", 16, 0..40, 4, " dp",
             "Sits just above the gesture bar. Swipes starting here never go home. Raise it if the taskbar is hard to open")
@@ -579,6 +589,18 @@ class SettingsActivity : Activity() {
         if (AiSelect.here(this)) { choice("AI Select", "bar_select_by", AiSelect.choice(this), linkedMapOf("button" to "Its own button", "hold" to "Hold the Apps button", "off" to "Off")); selectRows() }
         stepper("Recent apps", "recents", 3, 0..8, 1, "", "The last apps you used, after the divider")
         toggle("Recent apps on their own page", "recents_page", true, "On the cover screen, swipe sideways on the taskbar to see them")
+    }
+
+    private fun barOffRow() {
+        val off = Prefs.barOff(this)
+        val names = Apps.all.filter { it.pkg in off }.distinctBy { it.pkg }.map { it.label }
+        row("Off in some apps", if (names.isEmpty()) "Choose apps where swiping up shouldn't open it, such as games" else names.joinToString(), text(if (names.isEmpty()) "None" else "${names.size}", 15f, pal.accent)).setOnClickListener {
+            val from = Apps.visible(this).filter { it.pkg != packageName }.distinctBy { it.pkg }
+            pick("No taskbar in", from, from.filter { it.pkg in off }.map { it.key }.toSet()) { p ->
+                // Those not in the list, being hidden or uninstalled for now, stay chosen.
+                Prefs.of(this).edit().putStringSet("bar_off", (off - from.map { it.pkg }.toSet()) + p.map { it.pkg }).apply(); fill()
+            }
+        }
     }
 
     private fun gesturesPage() {
@@ -598,6 +620,15 @@ class SettingsActivity : Activity() {
             ". The microphone and camera buttons still use Google", null)
         choice("App search button opens", "right_search", "finder", linkedMapOf("finder" to "Samsung Finder", "apps" to "FoldDock search"))
         finderRow()
+        head("In the app search, also find")
+        toggle("Phone settings", "find_settings", true, "Such as Wi-Fi, display or battery")
+        toggle("Shortcuts of apps", "find_shortcuts", true, "What you also see when holding an app. Needs FoldDock as your home app")
+        val people = Switch(this).apply { isChecked = Finds.contacts(context); isClickable = false; isFocusable = false }
+        row("Contacts", "Off unless you turn it on. FoldDock looks through them on the phone while you type, and keeps and sends nothing", people).setOnClickListener {
+            val p = Prefs.of(this)
+            if (Finds.contacts(this)) { p.edit().putBoolean("find_contacts", false).apply(); fill() }
+            else { p.edit().putBoolean("find_contacts", true).apply(); if (Finds.mayRead(this)) fill() else requestPermissions(arrayOf(android.Manifest.permission.READ_CONTACTS), 8) }
+        }
         head("Far left of the Home screen")
         gesture("Swipe right on the first page", "left", "discover")
         row("About Discover", "Google opens as its own screen. It no longer lets other launchers place Discover inside a home page", null)
@@ -866,6 +897,7 @@ class SettingsActivity : Activity() {
         }
         head("Your data")
         row("Nothing leaves your phone", "The internet is only used to look for updates on GitHub. The taskbar sees which app is open, not what's in it", null)
+        link("What the app search finds", "Contacts are left out unless you turn them on", R.drawable.set_search) { open("search") }
     }
 
     private fun backupPage() {
@@ -961,6 +993,17 @@ class SettingsActivity : Activity() {
                         Toast.makeText(this@SettingsActivity, s, Toast.LENGTH_LONG).show()
                 }
             })
+    }
+
+    override fun onRequestPermissionsResult(req: Int, what: Array<out String>, said: IntArray) {
+        super.onRequestPermissionsResult(req, what, said)
+        if (req != 8) return
+        if (!Finds.mayRead(this)) {
+            Prefs.of(this).edit().putBoolean("find_contacts", false).apply()
+            // Once refused for good, Android doesn't ask any more.
+            if (said.isNotEmpty() && !shouldShowRequestPermissionRationale(android.Manifest.permission.READ_CONTACTS)) Toast.makeText(this, "To allow it, open Setup, App info, Permissions", Toast.LENGTH_LONG).show()
+        }
+        fill()
     }
 
     @Deprecated("Deprecated in Java")

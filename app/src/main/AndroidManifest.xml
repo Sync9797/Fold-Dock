@@ -8,6 +8,10 @@
     <!-- Only for Samsung's three-way split. Neither is given unless the user grants it, with Shizuku or a computer. -->
     <uses-permission android:name="android.permission.DUMP" tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
+    <!-- Only for the taskbar to turn its own switch off and on again. Given the same way, if at all. -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
+    <!-- Only for finding contacts in the app search. Asked for when that is turned on, which it isn't at first. -->
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
     <queries>
         <package android:name="moe.shizuku.privileged.api" />
         <package android:name="com.samsung.android.app.galaxyfinder" />
@@ -111,5 +115,8 @@
             <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
         </service>
         <receiver android:name=".UpdateReceiver" android:exported="false" />
+        <receiver android:name=".UpdatedReceiver" android:exported="false">
+            <intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED" /></intent-filter>
+        </receiver>
     </application>
 </manifest>

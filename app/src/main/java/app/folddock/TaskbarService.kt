@@ -57,6 +57,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
     private var homes: Set<String> = emptySet()
     private var current: String? = null
     private var front: String? = null
+    /** Packages, and splits as the key of their pair. The last used comes first. */
     private val recent = ArrayDeque<String>()
     private val onApps: () -> Unit = { if (bar != null && !Apps.dotsOnly) { hideBar(); showBar() } }
 
@@ -78,6 +79,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         Prefs.of(this).unregisterOnSharedPreferenceChangeListener(this)
         main.removeCallbacksAndMessages(null)
         if (::wm.isInitialized) { hidePanel(); hideBar(); slid(); dropStrip() }
+        looker.shutdown()
         super.onDestroy()
     }
 
@@ -117,12 +119,14 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         if (!::wm.isInitialized) return
         typing = false
         if (HomeActivity.visible) {
-            cancelPending(); hideBar()
+            cancelPending(); hideBar(); leaveSplit()
             // The dock stands in for the taskbar at home, unless it is hidden or the taskbar is wanted as well.
             if (Prefs.homeBar(ctx) && !HomeActivity.covered && Prefs.taskbarHere(ctx) && !locked) addStrip() else dropStrip()
         }
-        else if (Prefs.taskbarHere(ctx) && !locked && !(onHome && !Prefs.of(this).getBoolean("bar_on_home", true))) addStrip() else dropStrip()
+        else if (Prefs.taskbarHere(ctx) && !locked && !muted() && !(onHome && !Prefs.of(this).getBoolean("bar_on_home", true))) addStrip() else dropStrip()
     }
+    /** In an app where the taskbar should stay away. */
+    private fun muted() = !onHome && front.let { it != null && it in Prefs.barOff(this) }
 
     /** Gestures that only the accessibility service is allowed to perform. */
     fun run(action: String) = performGlobalAction(when (action) {
@@ -148,25 +152,88 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
                 main.postDelayed(settle, if (backAt > 0 && SystemClock.uptimeMillis() - backAt < WARM_MS) SETTLE_MS else SLOW_SETTLE_MS) }
             // The system launcher also reports bare helper windows, some time after a swipe home. Only a real screen counts.
             else if (!cls.startsWith("android.")) { hideBar(); if (pkg == homeNow() && !cls.contains("Recents")) setHome(true) }
+        } else if (HomeActivity.visible && cls.startsWith("android.")) {
+            // A helper window of an app that is closing. Nobody went back to it.
         } else if (pkg != "com.android.systemui" && pkg != "android") {
             // Any app coming back this soon is the one the swipe began in. [front] can't tell: it is empty after a restart,
             // and may name a helper window that has since closed.
             val back = SystemClock.uptimeMillis() < armedUntil
             if (back) { backAt = SystemClock.uptimeMillis(); main.removeCallbacks(settle); armedUntil = 0; if (bar == null) showBar() else touchTimer() }
             else if (front != null && pkg != front) { cancelPending(); hideBar() }
+            val was = muted(); val new = pkg != front
             front = pkg; homeLast = false; setHome(false)
+            if (muted() != was) homeChanged()
             // Screens can belong to helper packages; only real apps count as recent.
             if (Apps.byPackage(pkg) != null) {
                 current = pkg
-                recent.remove(pkg); recent.addFirst(pkg)
-                while (recent.size > 12) recent.removeLast()
+                if (split.let { it != null && pkg in packages(it) }) remember(split!!)
+                // While one opens, apps of a split left earlier can flash by.
+                else if (split != null && SystemClock.uptimeMillis() < splitUntil - 3000) Unit
+                else { split = null; remember(pkg) }
             }
+            if (new) look(900)
         }
     }
 
     /** The launcher in charge. The phone's own one also draws Recents, so its windows alone don't mean home. */
     private fun homeNow() = packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
-    private fun setHome(on: Boolean) { if (onHome != on) { onHome = on; homeChanged() } }
+    private fun setHome(on: Boolean) { if (onHome != on) { onHome = on; if (on) leaveSplit(); homeChanged() } }
+
+    // ---- Splits among the recent apps -----------------------------------------------------------------
+
+    /** The split on screen, as the key of its pair. */
+    private var split: String? = null
+    /** It was just asked for, so its apps may not be there yet. */
+    private var splitUntil = 0L
+    private fun packages(pair: String) = Pairs.item(pair).apps.mapNotNull { Apps[it]?.pkg }
+    private fun leaveSplit() { if (SystemClock.uptimeMillis() > splitUntil) split = null }
+
+    private fun remember(entry: String) {
+        // The same apps together count once, whichever way they are split.
+        if (Pairs.isKey(entry)) { val l = Pairs.item(entry).apps.toSet(); recent.removeAll { Pairs.isKey(it) && Pairs.item(it).apps.toSet() == l } }
+        else recent.remove(entry)
+        recent.addFirst(entry)
+        while (recent.size > 12) recent.removeLast()
+    }
+
+    /** A split is opening. It stands in for its apps from here on. */
+    fun splitting(i: Item) {
+        val key = Pairs.key(i)
+        splitUntil = SystemClock.uptimeMillis() + 7000
+        enter(key); look(7500)
+    }
+    private fun enter(key: String) { split = key; recent.removeAll(packages(key).toSet()); remember(key) }
+
+    private val looker = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private val lookNow = Runnable {
+        runCatching { looker.execute { val l = Panes.now(); main.post { if (instance === this && l != null) seen(l) } } }
+    }
+    /** Checks for splits opened some other way, where the phone has been set up to tell. */
+    private fun look(wait: Long) { if (Panes.ready(this)) { main.removeCallbacks(lookNow); main.postDelayed(lookNow, wait) } }
+
+    private fun seen(panes: List<Panes.Pane>) {
+        // Still on its way into one.
+        if (panes.any { it.pkg == packageName }) return
+        val was = split
+        // An app may be showing a page of another, such as a sign-in. The one it all began with is what was opened.
+        val here = panes.mapNotNull { p -> p.all.reversed().firstNotNullOfOrNull { Apps.byPackage(it) }?.let { it to p } }.distinctBy { it.first.key }
+        val apps = here.map { it.first }
+        if (apps.size < 2 || HomeActivity.visible) {
+            if (SystemClock.uptimeMillis() < splitUntil) return
+            split = null
+            if (was != null && current != null && !HomeActivity.visible && !onHome) remember(current!!)
+        } else {
+            val keys = apps.map { it.key }
+            // One opened as a pair keeps its name, and any app floating over it.
+            if (was != null && Pairs.item(was).apps.containsAll(keys)) return
+            val (order, way) = Panes.shape(here.map { it.second })
+            val known = recent.firstOrNull { Pairs.isKey(it) && Pairs.item(it).apps.toSet() == keys.toSet() }
+            enter(Pairs.key(Item(Item.PAIR, title = known?.let { Pairs.item(it).title }.orEmpty(),
+                apps = order.map { p -> here.first { it.second === p }.first.key }.toMutableList()).apply { this.way = way }))
+        }
+        // The bar may have opened on what was true before.
+        if (split != was && bar != null && menu == null && dropZones == null) { hideBar(); showBar() }
+    }
 
     // ---- Keyboard: give its bottom row back ---------------------------------------------------------
 
@@ -219,7 +286,8 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         var x = 0f; var y = 0f; var top = 0f; var t = 0L
         v.setOnTouchListener { _, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { x = e.rawX; y = e.rawY; top = y; t = e.eventTime; armedUntil = 0; main.removeCallbacks(settle) }
+                MotionEvent.ACTION_DOWN -> { x = e.rawX; y = e.rawY; top = y; t = e.eventTime; armedUntil = 0; main.removeCallbacks(settle)
+                    if (SystemClock.uptimeMillis() > splitUntil) look(0) }
                 MotionEvent.ACTION_MOVE -> {
                     top = minOf(top, e.rawY)
                     if (bar == null && !again() && y - e.rawY > ctx.dp(20)) { v.performHapticFeedback(HapticFeedbackConstants.GESTURE_START); showBar() }
@@ -382,7 +450,10 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         // The cover screen is too narrow for recent apps beside the pinned ones, so they get a page of their own.
         val apart = !ctx.isInner && Prefs.of(ctx).getBoolean("recents_page", true)
         val most = Prefs.recents(ctx)
-        val rec = recent.filter { it !in pins && !(apart && it == current) }.mapNotNull { Apps.byPackage(it) }.take(if (apart && most > 0) maxOf(most, 5) else most)
+        val pairs = (pinned + second).filter { it.type == Item.PAIR }.map { it.apps.toSet() }
+        // A split is listed even while it is on screen.
+        val rec = recent.filter { if (Pairs.isKey(it)) Pairs.item(it).apps.toSet() !in pairs else it !in pins && !(apart && split == null && it == current) }
+            .mapNotNull { if (Pairs.isKey(it)) Apps[it] else Apps.byPackage(it) }.take(if (apart && most > 0) maxOf(most, 5) else most)
         val pages = mutableListOf({
             fit(pinned.size + if (apart) 0 else rec.size, !apart && rec.isNotEmpty())
             put(pinned)
@@ -484,11 +555,20 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
     private fun appIcon(a: AppInfo) = IconView(ctx, ctx.dp(if (ctx.isInner) 48 else 42), false, false).apply {
         bind(a.label, a.icon, listOf(a), true)
         setOnClickListener { open(a, this) }
-        setOnLongClickListener { appMenu(a); if (!a.pin) dragOut(this, a) { bar }; true }
+        setOnLongClickListener { appMenu(a); if (!a.pin && a.pair.isEmpty()) dragOut(this, a) { bar }; true }
     }
 
     private fun appMenu(a: AppInfo) {
         val pinned = Layout(ctx).let { it.dockItems + it.bar(Item.DOCK2) }.any { it.key == a.key }
+        if (a.pair.isNotEmpty()) {
+            val i = Pairs.item(a.key)
+            val acts = mutableListOf(Act(R.drawable.act_pin, "Pin") { pin(i) })
+            if (!Prefs.locked(this)) acts += Act(R.drawable.act_add, "Add to Home") {
+                Layout(ctx).run { placeAnywhere(i, home); save() }
+                Toast.makeText(this, "Added to your home screen", Toast.LENGTH_SHORT).show()
+            }
+            showMenu(appMenuView(ctx, null, acts, a.label) { hideBar() }, ctx.dp(250)); return
+        }
         if (a.pin) { showMenu(appMenuView(ctx, a, listOf(Act(R.drawable.act_remove, "Unpin") { togglePin(a) })) { hideBar() }, ctx.dp(250)); return }
         showMenu(appMenuView(ctx, a, listOf(
             Act(R.drawable.act_split, "Split view") { split(a, false) },
@@ -507,10 +587,13 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
     private fun togglePin(a: AppInfo) {
         val l = Layout(ctx)
         val old = (l.dockItems + l.bar(Item.DOCK2)).firstOrNull { it.key == a.key }
-        val i = Item(Item.APP, key = a.key)
-        if (old != null) l.items -= old
+        if (old == null) { pin(Item(Item.APP, key = a.key)); return }
+        l.items -= old; l.tidy(); l.save(); hideBar(); showBar()
+    }
+    private fun pin(i: Item) {
+        val l = Layout(ctx)
         // When the first page is full, the second takes over.
-        else if (!l.dockInsert(i, l.dock) && !(Prefs.twoBars(ctx) && l.dockInsert(i, l.dock, Item.DOCK2))) {
+        if (!l.dockInsert(i, l.dock) && !(Prefs.twoBars(ctx) && l.dockInsert(i, l.dock, Item.DOCK2))) {
             Toast.makeText(this, "The taskbar is full", Toast.LENGTH_SHORT).show(); return
         }
         l.tidy(); l.save(); hideBar(); showBar()
@@ -598,6 +681,18 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         if (panel != null) return
         lateinit var drawer: DrawerView
         val frame = object : FrameLayout(ctx) {
+            /** A finger beside the list, at the phone's own edge. The letters answer to it there too. */
+            private var beside = false
+            private var y0 = 0f; private var moved = false
+            private fun side(e: MotionEvent): Boolean {
+                if (e.actionMasked == MotionEvent.ACTION_DOWN) { beside = open == null && drawer.edgeAt(e.x - drawer.x, e.y - drawer.y); y0 = e.y; moved = false }
+                if (!beside) return false
+                if (Math.abs(e.y - y0) > ViewConfiguration.get(ctx).scaledTouchSlop) moved = true
+                val up = e.actionMasked == MotionEvent.ACTION_UP; val over = up || e.actionMasked == MotionEvent.ACTION_CANCEL
+                if (moved) drawer.brushBeside(e.x - drawer.x, e.y - drawer.y, over)
+                if (over) { beside = false; if (up && !moved) post { hidePanel() } }
+                return true
+            }
             override fun dispatchKeyEvent(e: KeyEvent): Boolean {
                 if (e.keyCode == KeyEvent.KEYCODE_BACK) { if (e.action == KeyEvent.ACTION_UP) goBack(); return true }
                 return super.dispatchKeyEvent(e)
@@ -608,6 +703,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
                     val r = android.graphics.Rect().also { m.getHitRect(it) }
                     if (!r.contains(e.x.toInt(), e.y.toInt())) { removeView(m); open = null; return true }
                 }
+                if (side(e)) return true
                 return super.dispatchTouchEvent(e)
             }
             var open: View? = null

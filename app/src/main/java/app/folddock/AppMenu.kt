@@ -72,7 +72,7 @@ fun appMenuView(c: Context, a: AppInfo?, acts: List<Act>, name: String = a?.labe
 }
 
 /** The app's own shortcuts. Android only hands them to the default home app. */
-private fun shortcuts(c: Context, la: LauncherApps, a: AppInfo): List<Triple<android.content.pm.ShortcutInfo, Drawable?, () -> Unit>> = runCatching {
+internal fun shortcuts(c: Context, la: LauncherApps, a: AppInfo): List<Triple<android.content.pm.ShortcutInfo, Drawable?, () -> Unit>> = runCatching {
     if (!la.hasShortcutHostPermission()) return emptyList()
     val q = LauncherApps.ShortcutQuery().setPackage(a.pkg).setActivity(a.component).setQueryFlags(
         LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST or LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)

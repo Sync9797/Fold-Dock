@@ -133,7 +133,7 @@ class HomeActivity : Activity() {
         if (isInner != innerSeen && resize != null) endResize() else if (screenNow() != screenSeen) rebuild()
     }
 
-    private fun prefsNow() = Prefs.of(this).all.filterKeys { !it.startsWith("n_") && !it.startsWith("layout_") && !it.startsWith("cat_") && !it.startsWith("own_") && it != "widget_snap" && !it.startsWith("home_") }.toSortedMap().toString()
+    private fun prefsNow() = Prefs.of(this).all.filterKeys { !it.startsWith("n_") && !it.startsWith("layout_") && !it.startsWith("cat_") && !it.startsWith("own_") && !it.startsWith(SwipeUp.KEY) && it != "widget_snap" && !it.startsWith("home_") }.toSortedMap().toString()
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -168,7 +168,7 @@ class HomeActivity : Activity() {
         catchUp()
         if (Widgets.borrowed) { Widgets.borrowed = false; renderBar() }
         WhatsNew.maybe(this)
-        main.removeCallbacks(checkBar); main.postDelayed(checkBar, 6000)
+        main.removeCallbacks(checkBar); main.postDelayed(checkBar, 6000); Repair.finish(this)
     }
 
     /** Says so when the taskbar has stopped behind our back. Once, until it has run again. */
@@ -176,6 +176,11 @@ class HomeActivity : Activity() {
         override fun run() {
             if (!visible) return
             if (!TaskbarService.stuck(this@HomeActivity)) { told = false; return }
+            if (Repair.can(this@HomeActivity)) {
+                Repair.run(this@HomeActivity) { ok ->
+                    if (!visible) Unit else if (ok) Toast.makeText(this@HomeActivity, "The taskbar had stopped, and works again", Toast.LENGTH_LONG).show() else this.run() }
+                return
+            }
             // Something else is open, so wait for a better moment.
             if (!hasWindowFocus() || drawerOpen || edit != null) { main.postDelayed(this, 6000); return }
             if (!told) { told = true; barStopped() }
@@ -371,6 +376,8 @@ class HomeActivity : Activity() {
             },
             onLeave = { closeDrawer(false) }, overWallpaper = true)
         drawer.onBatch = { prefsSeen = prefsNow() }
+        // Choosing an app to split or pair with comes first.
+        drawer.onSwipe = { a -> if (splitWith != null || SwipeUp.of(this, a) == null) null else ({ SwipeUp.go(this, a); closeDrawer(false) }) }
         drawer.onAddHome = { l ->
             l.forEach { a -> layout.placeAnywhere(Item(Item.APP, key = a.key), page) }
             closeDrawer(true); commit()
@@ -578,6 +585,7 @@ class HomeActivity : Activity() {
                 if (a != null) {
                     bind(a.label, a.icon, listOf(a), true)
                     setOnClickListener { Apps.launch(this@HomeActivity, a, this) }
+                    swipes(this, a)
                     pressable(this, i, null) { appMenu(this, a, i, null, fresh = false) }
                 }
             }
@@ -589,7 +597,7 @@ class HomeActivity : Activity() {
         // Holding any part of it holds the folder. Single apps are moved from the open folder.
         fun hold(v: View) = v.setOnLongClickListener { itemMenu(tile, i); trackDrag(v, i, null, false, tile); true }
         val inside = FolderTile(this, i.apps.toList(), dp(Prefs.tileIcon(this)), i.around, i.inside,
-            app = { a, v -> v.setOnClickListener { Apps.launch(this, a, v) }; hold(v) },
+            app = { a, v -> v.setOnClickListener { Apps.launch(this, a, v) }; swipes(v, a); hold(v) },
             more = { v -> v.setOnClickListener { openFolder(i) }; hold(v) })
         inside.contentDescription = i.title.ifEmpty { "Folder" }
         inside.setOnClickListener { openFolder(i) }
@@ -693,7 +701,7 @@ class HomeActivity : Activity() {
 
     private fun appMenu(v: View, a: AppInfo, item: Item, folder: Item?, fresh: Boolean) {
         if (a.pin) {
-            val acts = mutableListOf(edit(a))
+            val acts = mutableListOf(swipeUp(a), edit(a))
             if (!Prefs.locked(this)) acts.add(0, Act(R.drawable.act_remove, "Remove") { removeItem(item, folder) })
             showMenu(v, appMenuView(this, a, acts) { popup?.dismiss() }, dp(250)); return
         }
@@ -714,12 +722,17 @@ class HomeActivity : Activity() {
             }
             acts += Act(R.drawable.act_hide, "Hide") { Apps.hide(this, a.key); prefsSeen = prefsNow(); drawer.closeFolder(); drawer.refresh() }
         } else if (!Prefs.locked(this)) acts += Act(R.drawable.act_remove, "Remove") { removeItem(item, folder) }
-        acts += edit(a)
+        acts += swipeUp(a); acts += edit(a)
         if (mine) acts += Act(R.drawable.act_trash, "Uninstall") { uninstall(a) }
         showMenu(v, appMenuView(this, a, acts, keep = ::keepShortcut) { popup?.dismiss() }, dp(290))
         if (fresh) trackDrag(v, item, null, true)
     }
 
+    private fun swipeUp(a: AppInfo) = Act(R.drawable.act_swipe, "Swipe up") { SwipeUp.ask(this, a) }
+    /** Gives [v] what swiping up on [a] does. [then] runs after it. */
+    private fun swipes(v: IconView, a: AppInfo, then: () -> Unit = {}) {
+        v.up = { if (SwipeUp.of(this, a) == null || edit != null || frame != null) null else ({ SwipeUp.go(this, a); then() }) }
+    }
     private fun edit(a: AppInfo) = Act(R.drawable.act_edit, "Edit") { AppEdit(this, a) { AppEdit.askPhoto(this, REQ_PHOTO) }.also { editing = it }.show() }
     private var editing: AppEdit? = null
 
@@ -1285,6 +1298,7 @@ class HomeActivity : Activity() {
             val v = IconView(this, dp(56), true, false)
             v.bind(a.label, a.icon, listOf(a), true)
             v.setOnClickListener { Apps.launch(this, a, v); closeFolder() }
+            if (a.pair.isEmpty()) swipes(v, a) { closeFolder() }
             val item = Pairs.loose(a.key)
             pressable(v, item, f) { if (item.type == Item.PAIR) pairMenu(v, item, f) else appMenu(v, a, item, f, fresh = false) }
             grid.add(a.key, v)

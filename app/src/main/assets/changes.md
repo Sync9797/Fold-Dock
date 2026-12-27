@@ -1,3 +1,11 @@
+## 0.26
+- App pairs in the recent apps: apps in split screen show as one pair on the taskbar, even while you're in it. Tap it to open both again, or hold it to pin it or add it to your home screen. With the three-way split set up, this includes splits you open without FoldDock
+- Swipe up on an icon for something more: a pop-up, one of the app's shortcuts, another app or an app pair. Hold an app and tap Swipe up to choose. Works on the home screen and in its app list
+- App search also finds phone settings and the shortcuts of apps. It can find contacts too, which is off until you turn it on. All three are under Settings, Search and Google
+- The taskbar can stay away in apps you choose, such as games: Settings, Taskbar, Off in some apps
+- The taskbar can repair itself when Android stops it. This is optional and needs one permission from Shizuku or a computer: Settings, Taskbar, Repair itself
+- Unfolded, the taskbar's app list now scrolls by letter from the very edge of the screen as well
+
 ## 0.25
 - AI Select can open by holding the Apps button, instead of having a button of its own. Choose under Settings, Taskbar
 - AI Select opens more reliably when Samsung Capture was asleep

@@ -141,6 +141,8 @@ object Prefs {
     fun labels(c: Context) = of(c).getBoolean("labels", true)
     fun stripExtra(c: Context) = of(c).getInt("strip_extra", 16)
     fun stripWidth(c: Context) = of(c).getInt("strip_width", 100)
+    /** Packages of the apps where the taskbar stays away. */
+    fun barOff(c: Context): Set<String> = of(c).getStringSet("bar_off", emptySet())!!
     fun autoHide(c: Context) = of(c).getInt("auto_hide", 4)
     fun recents(c: Context) = of(c).getInt("recents", 3)
 }
@@ -309,9 +311,12 @@ object Apps {
         // Together, all but the first may be dropped.
         l.zip(at).forEachIndexed { n, (a, p) -> main.postDelayed({ popup(c, a, Pairs.bounds(c, p)) }, n * 350L) }
 
-    /** Opens two apps in split screen, [first] on the left or top. [side] is where the second goes, one of [SplitActivity]'s, or 0 for the phone's choice. [over] float on top. */
-    fun launchSplit(c: Context, first: AppInfo, second: AppInfo, side: Int = 0, over: List<AppInfo> = emptyList()) {
+    /** Opens two apps in split screen, [first] on the left or top. [side] is where the second goes, one of [SplitActivity]'s, or 0 for the phone's choice. [over] float on top. [of] is the pair they are opened as. */
+    fun launchSplit(c: Context, first: AppInfo, second: AppInfo, side: Int = 0, over: List<AppInfo> = emptyList(), of: Item? = null) {
         if (first.key == second.key) { launch(c, second); return }
+        // Splits have two apps of this user. Others can't be told apart by their windows.
+        if (first.user == second.user && first.user == Process.myUserHandle())
+            TaskbarService.instance?.splitting(of ?: Item(Item.PAIR, apps = mutableListOf(first.key, second.key)))
         Usage.count(c, first); Usage.count(c, second)
         // One UI's own way in, where it has been set up. It only splits left and right, so the rest go the long way.
         if (c.isInner && side != SplitActivity.BOTTOM && Panes.can(c, listOf(first, second))) {

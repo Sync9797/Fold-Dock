@@ -84,12 +84,18 @@ object Pins {
     /** Puts [s] in the first free place from [page] on. [hold] asks Android to keep it, and says whether it will. */
     fun place(c: Context, s: ShortcutInfo, l: Layout, page: Int, hold: () -> Boolean): Boolean {
         if (!runCatching(hold).onFailure { Log.w("FoldDock", "pin", it) }.getOrDefault(false)) return false
+        l.placeAnywhere(Item(Item.APP, key = keep(c, s) ?: return false), page)
+        l.save()
+        return true
+    }
+
+    /** Keeps [s] for somewhere other than the home screen. Its key, or null when the app won't have it. */
+    fun keep(c: Context, s: ShortcutInfo): String? {
+        if (!runCatching { hold(c, s) }.onFailure { Log.w("FoldDock", "pin", it) }.getOrDefault(false)) return null
         val k = key(c, s)
         Prefs.of(c).edit().putString(NAME + k, label(s)).apply()
-        l.placeAnywhere(Item(Item.APP, key = k), page)
-        l.save()
         Apps.reload(c, setOf(s.`package`))
-        return true
+        return k
     }
 
     /** Asks Android to keep [s], along with those it already keeps, which it would otherwise let go. */
@@ -101,12 +107,13 @@ object Pins {
     private fun held(la: LauncherApps, pkg: String, user: android.os.UserHandle) =
         la.getShortcuts(LauncherApps.ShortcutQuery().setPackage(pkg).setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED), user)?.map { it.id }
 
-    /** Lets go of shortcuts that were taken off every home screen. */
+    /** Lets go of shortcuts that were taken off every home screen, and that no swipe opens. */
     fun sweep(c: Context) {
         val here = Apps.pins.values.toList(); if (here.isEmpty()) return
         val used = HashSet<String>()
         val read = runCatching {
             Prefs.of(c).all.forEach { (k, v) ->
+                if (k.startsWith(SwipeUp.KEY) && v is String) used += v
                 if (k.startsWith("layout_") && v is String) JSONArray(v).let { a -> for (n in 0 until a.length()) Item.from(a.getJSONObject(n)).let { i -> i.key?.let { used += it }; used += i.apps } }
             }
         }
