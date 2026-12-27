@@ -224,15 +224,15 @@ class SettingsActivity : Activity() {
     // ---- Pages -----------------------------------------------------------------------------
 
     private fun isHome() = getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_HOME)
-    private fun taskbarOn() = Settings.Secure.getString(contentResolver, "enabled_accessibility_services").orEmpty()
-        .split(':').any { ComponentName.unflattenFromString(it) == ComponentName(this, TaskbarService::class.java) }
+    private fun taskbarOn() = TaskbarService.on(this) && !TaskbarService.stuck(this)
     private fun dotsOn() = Settings.Secure.getString(contentResolver, "enabled_notification_listeners").orEmpty().contains(packageName)
 
     private fun homeStep() = step("Default home app", "Makes FoldDock your home screen", isHome()) {
         @Suppress("DEPRECATION")
         startActivityForResult(getSystemService(RoleManager::class.java).createRequestRoleIntent(RoleManager.ROLE_HOME), 1)
     }
-    private fun taskbarStep() = step("Taskbar service", "Accessibility access, needed to draw over other apps. If the switch is greyed " +
+    private fun taskbarStep() = step("Taskbar service", if (TaskbarService.stuck(this)) "It's switched on, but Android has stopped it. Turn FoldDock taskbar off and on again"
+        else "Accessibility access, needed to draw over other apps. If the switch is greyed " +
         "out, open Setup → App info, then ⋮ → Allow restricted settings", taskbarOn()) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
     private fun dotsStep() = step("Notification access", "Lets FoldDock see which apps have notifications", dotsOn()) {
         startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -576,7 +576,7 @@ class SettingsActivity : Activity() {
         head("On the bar")
         toggle("Second page", "bar_two", true, "Swipe sideways on the dock or taskbar for more apps, or one wide widget. Fill it from the home screen. Over other apps the taskbar always opens on the first page")
         toggle("Apps button", "bar_apps", true, "Opens all your apps. A solid dock shows it too")
-        if (AiSelect.here(this)) { toggle("AI Select button", "bar_select", false, "Opens Samsung's AI Select, from beside the Apps button"); selectRows() }
+        if (AiSelect.here(this)) { choice("AI Select", "bar_select_by", AiSelect.choice(this), linkedMapOf("button" to "Its own button", "hold" to "Hold the Apps button", "off" to "Off")); selectRows() }
         stepper("Recent apps", "recents", 3, 0..8, 1, "", "The last apps you used, after the divider")
         toggle("Recent apps on their own page", "recents_page", true, "On the cover screen, swipe sideways on the taskbar to see them")
     }

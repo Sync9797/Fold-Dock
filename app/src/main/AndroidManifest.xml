@@ -79,7 +79,7 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:taskAffinity="app.folddock.relay"
-            android:theme="@android:style/Theme.NoDisplay" />
+            android:theme="@style/Relay" />
         <activity
             android:name=".SplitActivity"
             android:exported="false"

@@ -168,6 +168,24 @@ class HomeActivity : Activity() {
         catchUp()
         if (Widgets.borrowed) { Widgets.borrowed = false; renderBar() }
         WhatsNew.maybe(this)
+        main.removeCallbacks(checkBar); main.postDelayed(checkBar, 6000)
+    }
+
+    /** Says so when the taskbar has stopped behind our back. Once, until it has run again. */
+    private val checkBar: Runnable = object : Runnable {
+        override fun run() {
+            if (!visible) return
+            if (!TaskbarService.stuck(this@HomeActivity)) { told = false; return }
+            // Something else is open, so wait for a better moment.
+            if (!hasWindowFocus() || drawerOpen || edit != null) { main.postDelayed(this, 6000); return }
+            if (!told) { told = true; barStopped() }
+        }
+    }
+    private fun barStopped() {
+        android.app.AlertDialog.Builder(this).setTitle("The taskbar has stopped")
+            .setMessage("Android has stopped FoldDock's taskbar service, though its switch is still on. The taskbar and some gestures won't work until you turn it off and on again.\n\nIn the next screen, open FoldDock taskbar. On Samsung phones it's under Installed apps.")
+            .setPositiveButton("Open settings") { _, _ -> runCatching { startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)) } }
+            .setNegativeButton("Later", null).show()
     }
 
     /** Settings lie over the home screen, so changes made there show behind them straight away. */
@@ -195,7 +213,7 @@ class HomeActivity : Activity() {
         root.requestApplyInsets()
     }
 
-    override fun onPause() { super.onPause(); popup?.dismiss(); closeFrame(); visible = false; TaskbarService.instance?.homeChanged() }
+    override fun onPause() { super.onPause(); main.removeCallbacks(checkBar); popup?.dismiss(); closeFrame(); visible = false; TaskbarService.instance?.homeChanged() }
     override fun onDestroy() { Apps.unobserve(onApps); popup?.dismiss(); super.onDestroy() }
 
     override fun onNewIntent(i: Intent) {
@@ -309,6 +327,7 @@ class HomeActivity : Activity() {
                 setImageResource(R.drawable.ic_apps); setColorFilter(pal.accent); contentDescription = "All apps"
                 frost(this, 30); setPadding(dp(14), dp(14), dp(14), dp(14))
                 setOnClickListener { openDrawer() }
+                if (AiSelect.hold(context)) setOnLongClickListener { act("ai_select"); true }
             }, LinearLayout.LayoutParams(dp(52), dp(52)).apply { marginEnd = dp(8) })
             if (clear || !Prefs.of(context).getBoolean("bar_apps", true)) getChildAt(0).visibility = View.GONE
             addView(FrameLayout(context).apply {
@@ -447,7 +466,7 @@ class HomeActivity : Activity() {
             "discover" -> leftPage()
             "none" -> true
             else -> if (name.startsWith("app:")) Apps[name.drop(4)]?.let { Apps.launch(this, it); true } ?: false
-            else { if (TaskbarService.instance?.run(name) == null) needService(); true }
+            else { if (TaskbarService.instance?.run(name) != true) { if (TaskbarService.stuck(this)) barStopped() else if (!TaskbarService.on(this)) needService() }; true }
         }
         if (!ok) Toast.makeText(this, "Nothing on this phone can open that", Toast.LENGTH_SHORT).show()
     }
@@ -1660,6 +1679,7 @@ class HomeActivity : Activity() {
 
     companion object {
         var visible = false; private set
+        private var told = false
         /** The app list or the page editor is open, which leaves no place for the taskbar. */
         var covered = false; private set
         /** Blur alone draws nothing until something else changes on screen, so it comes with a trace of dimming. */

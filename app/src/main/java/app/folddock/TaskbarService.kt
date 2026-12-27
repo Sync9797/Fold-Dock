@@ -332,7 +332,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         val most0 = if (ctx.isInner) 48f else 42f
         var size = most0; var gap = 5f
         val apps = Prefs.of(ctx).getBoolean("bar_apps", true)
-        val select = Prefs.of(ctx).getBoolean("bar_select", false)
+        val select = AiSelect.button(ctx)
         val tools = (if (apps) 1 else 0) + if (select) 1 else 0
         /** Makes everything on a page small enough for [n] icons to fit without scrolling, down to a size that can still be tapped. */
         fun fit(n: Int, line: Boolean = false) {
@@ -344,14 +344,25 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         }
         fun cell(v: View) = row.addView(v, LinearLayout.LayoutParams(ctx.dp(size), ctx.dp(size)).apply { marginStart = ctx.dp(gap); marginEnd = ctx.dp(gap) })
 
+        // The bar goes first, so that it isn't in the picture.
+        fun aiSelect() { hideBar(); main.postDelayed({ if (!AiSelect.open(ctx)) AiSelect.sorry(ctx) }, 350) }
         val all = ImageView(ctx).apply {
             setImageResource(R.drawable.ic_apps); setColorFilter(pal.accent); contentDescription = "All apps"
             setOnClickListener { hideBar(); showPanel() }
+            // Once the finger lifts, or its touch would land in AI Select.
+            if (AiSelect.hold(ctx)) {
+                var held = false
+                setOnLongClickListener { held = true; main.removeCallbacks(autoHide); true }
+                setOnTouchListener { _, e ->
+                    if (e.actionMasked == MotionEvent.ACTION_DOWN) held = false
+                    else if (held && e.actionMasked == MotionEvent.ACTION_UP) { held = false; main.post { aiSelect() } }
+                    false
+                }
+            }
         }
         val ai = ImageView(ctx).apply {
             setImageResource(R.drawable.ic_select); setColorFilter(pal.accent); contentDescription = "AI Select"
-            // The bar goes first, so that it isn't in the picture.
-            setOnClickListener { hideBar(); main.postDelayed({ if (!AiSelect.open(ctx)) AiSelect.sorry(ctx) }, 350) }
+            setOnClickListener { aiSelect() }
         }
         val layout = Layout(ctx)
         val pinned = layout.dockItems
@@ -657,5 +668,12 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         /** How long after a system-claimed swipe the app regaining focus still counts as a half swipe. */
         private const val ARMED_MS = 3000L
         var instance: TaskbarService? = null; private set
+
+        /** Switched on in the phone's settings, which doesn't always mean that it runs. */
+        fun on(c: Context) = Settings.Secure.getString(c.contentResolver, "enabled_accessibility_services").orEmpty()
+            .split(':').any { android.content.ComponentName.unflattenFromString(it) == android.content.ComponentName(c, TaskbarService::class.java) }
+        private fun alive() = runCatching { instance?.serviceInfo != null }.getOrDefault(false)
+        /** Android sometimes leaves the switch on without starting the service, as after an update. Only the switch brings it back. */
+        fun stuck(c: Context) = on(c) && !alive() && SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime() > 5000
     }
 }

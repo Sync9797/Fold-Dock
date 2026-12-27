@@ -1,3 +1,8 @@
+## 0.25
+- AI Select can open by holding the Apps button, instead of having a button of its own. Choose under Settings, Taskbar
+- AI Select opens more reliably when Samsung Capture was asleep
+- If Android stops the taskbar service while its switch is still on, FoldDock now tells you on the home screen and shows where to turn it off and on again
+
 ## 0.24
 - The search bar shows only the name of your search, without the globe
 
