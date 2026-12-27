@@ -1,3 +1,6 @@
+## 0.24
+- The search bar shows only the name of your search, without the globe
+
 ## 0.23
 - All apps and the other sections now have an order each. All apps starts as A to Z, and the other sections put the apps you use most first. Change either under Settings, App drawer
 - Most used now follows what you use lately. An opening counts half as much after two weeks, and apps opened in split screen, app pairs and pop-ups count too

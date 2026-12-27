@@ -408,9 +408,8 @@ class HomeActivity : Activity() {
         if (show != "apps") addView(pill().apply {
             val duck = Prefs.duck(context)
             contentDescription = if (duck) "DuckDuckGo search" else "Google search"; setOnClickListener { act("web") }
-            addView(ImageView(context).apply { setImageResource(R.drawable.sec_web) }, LinearLayout.LayoutParams(dp(22), dp(22)).apply { marginStart = dp(12) })
             addView(TextView(context).apply {
-                text = if (duck) "Duck" else "Google"; setTextColor(-1); setPadding(dp(8), 0, 0, 0); maxLines = 1; gravity = Gravity.CENTER_VERTICAL
+                text = if (duck) "Duck" else "Google"; setTextColor(-1); setPadding(dp(20), 0, 0, 0); maxLines = 1; gravity = Gravity.CENTER_VERTICAL
                 // Large text on a narrow screen shrinks rather than losing letters.
                 setAutoSizeTextTypeUniformWithConfiguration(9, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
