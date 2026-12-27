@@ -551,6 +551,7 @@ class SettingsActivity : Activity() {
         choice("Apps start from", "drawer_from", "bottom", linkedMapOf("bottom" to "The bottom, near your thumb", "top" to "The top"))
         choice("Scrolling", "drawer", "vertical", linkedMapOf("vertical" to "Up and down", "pages" to "Left and right pages"))
         choice("Order", "sort", "az", Prefs.sorts)
+        toggle("Scroll by letter", "letters", true, "In All apps, brush up or down the right edge. Works when the order is A to Z or Z to A")
         toggle("Open the keyboard straight away", "auto_keys", false, "Ready to type as soon as the drawer opens")
         toggle("Section tabs", "categories", true, "Swipe sideways to move between them when scrolling up and down")
         newCard()

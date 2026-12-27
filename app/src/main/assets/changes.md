@@ -1,3 +1,6 @@
+## 0.22
+- Scroll by letter: in All apps, brush up or down the right edge of the screen. The letters appear under your finger, the list follows, and the apps with that letter stand out. Turn it off under Settings, App drawer
+
 ## 0.21
 - Shortcuts can have another icon or name. Hold one and tap Edit to pick an icon from an icon pack or a picture of your own
 

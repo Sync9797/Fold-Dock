@@ -92,6 +92,13 @@ class DrawerView(
     var grid: SortGrid? = null; private set
     private var opened: DrawerFolder? = null
     private val adapter: RecyclerView.Adapter<RecyclerView.ViewHolder> = if (paged) PagesAdapter() else AppsAdapter()
+    private val wave = LetterWave(this, pal)
+    /** Where each letter starts: a place in the list, or among the apps when they are in pages. In the order of the list. */
+    private var starts: List<Int> = emptyList()
+    /** Where the apps in order begin, after the most used ones. */
+    private var first = 0
+    /** The letter being brushed. Apps under others are dimmed. */
+    private var letter: String? = null
     /** Something changed while this was out of sight. Drawing it then would be wasted work. */
     private var stale = false
     private val observer: () -> Unit = {
@@ -183,6 +190,10 @@ class DrawerView(
             list.clipToPadding = false
         }
         list.adapter = adapter
+        list.addOnChildAttachStateChangeListener(object : RecyclerView.OnChildAttachStateChangeListener {
+            override fun onChildViewAttachedToWindow(v: View) = shade(v)
+            override fun onChildViewDetachedFromWindow(v: View) {}
+        })
         if (thumb) buildThumb() else {
             addView(list, LayoutParams(-1, 0, 1f))
             if (paged) addView(dots, LayoutParams(-1, dp(24)))
@@ -197,7 +208,7 @@ class DrawerView(
 
     private fun rowsThatFit() = ((if (thumb) room.height - dp(64 + 24) - (if (shelf.visibility == VISIBLE) dp(98) * shelfRows else 0) else list.height) / dp(96)).coerceAtLeast(1)
 
-    fun reset() { closeFolder(); tab = last; sought = false; picked = null; filling = null; searching = false; if (search.text.isNotEmpty()) search.setText(""); list.scrollToPosition(0); hideKeyboard(); refresh() }
+    fun reset() { endBrush(); closeFolder(); tab = last; sought = false; picked = null; filling = null; searching = false; if (search.text.isNotEmpty()) search.setText(""); list.scrollToPosition(0); hideKeyboard(); refresh() }
     /** Says what the next tap is for, or null for the usual text. */
     fun prompt(s: String?) { search.hint = s ?: "Search apps"; asked = s; refresh() }
     private var asked: String? = null
@@ -653,6 +664,7 @@ class DrawerView(
         none.visibility = if (sum != null || q.isNotEmpty() && shown.isEmpty()) VISIBLE else GONE
         none.text = if (sum != null) "= $sum   ·   tap to copy" else "Search the web for “$q”"
         if (thumb && !paged) entries = fromBottom(entries)
+        findLetters(q.isEmpty())
         if (thumb && paged) list.layoutParams = list.layoutParams.apply {
             height = ((shown.size + cols - 1) / cols).coerceIn(if (shelf.visibility == VISIBLE) 0 else 1, pageRows) * dp(96)
         }
@@ -753,9 +765,66 @@ class DrawerView(
         else tabs.post { tabs.getChildAt(at)?.let { v -> (tabs.parent as HorizontalScrollView).let { it.smoothScrollTo(v.left - (it.width - v.width) / 2, 0) } } }
     }
 
+    // ---- Going through all apps by letter, along the right edge ----
+
+    private fun findLetters(all: Boolean) {
+        val found = LinkedHashMap<String, Int>()
+        if (all && tab == null && Prefs.letters(context) && Prefs.sort(context).let { it == "az" || it == "za" }) {
+            val l: List<Any> = if (paged) shown else entries
+            first = l.indexOf("") + 1
+            if (first > 0) found[LetterWave.STAR] = 0
+            for (n in first until l.size) (l[n] as? AppInfo)?.let { found.putIfAbsent(LetterWave.of(it.label), n) }
+        }
+        if (found.size < 3) found.clear()
+        starts = found.values.toList()
+        wave.names = found.keys.toList().let { if (thumb) it.reversed() else it }
+        if (starts.isEmpty()) endBrush()
+    }
+
+    private fun listBox() = android.graphics.Rect(0, 0, list.width, list.height).also { offsetDescendantRectToMyCoords(list, it) }
+
+    private fun brush(x: Float, y: Float) {
+        val box = listBox()
+        val to = wave.move(x, y, box.top + dp(6).toFloat(), box.bottom - dp(6).toFloat()).let { if (thumb) starts.size - 1 - it else it }
+        val near = Math.round(to)
+        val name = wave.names[if (thumb) starts.size - 1 - near else near]
+        if (name != letter) {
+            letter = name; performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+            for (n in 0 until list.childCount) shade(list.getChildAt(n))
+            if (paged) list.scrollToPosition(starts[near] / (cols * pageRows))
+        }
+        if (paged) return
+        val lm = list.layoutManager as LinearLayoutManager
+        if (name == LetterWave.STAR) { lm.scrollToPositionWithOffset(0, 0); return }
+        // Between two letters it is between their rows, so it glides. The row stays level with the finger where the list allows.
+        fun row(n: Int) = ((starts[n.coerceIn(0, starts.size - 1)] - first) / cols).coerceAtLeast(0)
+        val low = to.toInt(); val at = row(low) + (row(low + 1) - row(low)) * (to - low)
+        val tall = dp(98); val whole = at.toInt()
+        val from = (if (thumb) box.bottom - list.paddingBottom - y else y - box.top - list.paddingTop)
+            .coerceIn(tall / 2f, maxOf(tall / 2f, box.height() - list.paddingTop - list.paddingBottom - tall / 2f))
+        lm.scrollToPositionWithOffset(first + whole * cols, (from - tall / 2f - (at - whole) * tall).toInt())
+    }
+
+    private fun endBrush() {
+        wave.end(); if (letter == null) return
+        letter = null
+        for (n in 0 until list.childCount) shade(list.getChildAt(n), true)
+    }
+
+    private fun shade(v: View, slowly: Boolean = false) {
+        if (v is CellGrid) { v.each().forEach { shade(it, slowly) }; return }
+        val a = if (letter == null || letter == LetterWave.STAR || v !is IconView || v.app?.let { Apps[it] }?.let { LetterWave.of(it.label) } == letter) 1f else .2f
+        v.animate().cancel()
+        if (slowly) v.animate().alpha(a).setDuration(250).start() else v.alpha = a
+    }
+
+    override fun dispatchDraw(cv: android.graphics.Canvas) { super.dispatchDraw(cv); wave.draw(cv) }
+
     // Pulling down while the list is at the top closes the sheet.
     private val slop = ViewConfiguration.get(c).scaledTouchSlop
     private var downX = 0f; private var downY = 0f; private var pulling = false
+    /** The finger came down on the edge with the letters. */
+    private var edge = false
     /** In the scrolling list, a sideways swipe moves between sections. */
     private fun sideways(dx: Float, dy: Float): Boolean {
         if (paged || tabs.childCount == 0 || Math.abs(dx) <= slop * 3 || Math.abs(dx) <= Math.abs(dy) * 2) return false
@@ -768,8 +837,17 @@ class DrawerView(
 
     override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
         when (e.actionMasked) {
-            MotionEvent.ACTION_DOWN -> { downX = e.rawX; downY = e.rawY; pulling = false }
+            MotionEvent.ACTION_DOWN -> {
+                downX = e.rawX; downY = e.rawY; pulling = false
+                edge = starts.isNotEmpty() && e.x > width - dp(30) && listBox().let { e.y > it.top && e.y < it.bottom }
+            }
             MotionEvent.ACTION_MOVE -> {
+                // Taps and holds there still reach the apps.
+                if (edge) (e.rawY - downY).let { dy ->
+                    if (Math.abs(dy) > slop * .8f && Math.abs(dy) > Math.abs(e.rawX - downX)) {
+                        hideKeyboard(); parent?.requestDisallowInterceptTouchEvent(true); brush(e.x, e.y); return true
+                    }
+                }
                 val dy = e.rawY - downY
                 val dx = e.rawX - downX
                 val onList = downY > listTop() && downY < listTop() + list.height
@@ -787,6 +865,11 @@ class DrawerView(
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (wave.brushing) {
+            if (e.actionMasked == MotionEvent.ACTION_MOVE) brush(e.x, e.y)
+            else if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) endBrush()
+            return true
+        }
         val raw = MotionEvent.obtain(e).apply { setLocation(e.rawX, e.rawY) }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> { downY = e.rawY; pulling = true }

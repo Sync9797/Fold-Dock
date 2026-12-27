@@ -110,6 +110,8 @@ object Prefs {
     fun drawerDark(c: Context) = c.isDark || of(c).getString("drawer_tone", "dark") == "dark"
     /** Apps fill up from the bottom edge, within reach of a thumb. */
     fun thumb(c: Context) = of(c).getString("drawer_from", "bottom") == "bottom"
+    /** Brushing the right edge of all apps goes through them by letter. */
+    fun letters(c: Context) = of(c).getBoolean("letters", true)
     fun drawerCols(c: Context) = of(c).getInt(if (c.isInner) "drawer_inner" else "drawer_cover", if (c.isInner) 7 else 4)
     fun gesture(c: Context, which: String) = of(c).getString("g_$which",
         when (which) { "double" -> "lock"; "down" -> "notifications"; else -> "none" })!!
