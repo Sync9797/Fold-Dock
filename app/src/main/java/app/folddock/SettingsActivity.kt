@@ -589,6 +589,10 @@ class SettingsActivity : Activity() {
         if (AiSelect.here(this)) { choice("AI Select", "bar_select_by", AiSelect.choice(this), linkedMapOf("button" to "Its own button", "hold" to "Hold the Apps button", "off" to "Off")); selectRows() }
         stepper("Recent apps", "recents", 3, 0..8, 1, "", "The last apps you used, after the divider")
         toggle("Recent apps on their own page", "recents_page", true, "On the cover screen, swipe sideways on the taskbar to see them")
+        Panes.missed?.let { m -> row("Copy split screen details", "FoldDock couldn't tell whether the last split opened. This copies how the phone lists it, with the names of open apps, to help fix it", null).setOnClickListener {
+            getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Split screen", m))
+            Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
+        } }
     }
 
     private fun barOffRow() {

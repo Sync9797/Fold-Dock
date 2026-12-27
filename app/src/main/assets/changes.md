@@ -1,3 +1,7 @@
+## 0.27
+- Fixed: on some phones an app pair opened, then opened all over again a few seconds later
+- Fixed: one app of a pair could also show up by itself in the recent apps while the pair was open
+
 ## 0.26
 - App pairs in the recent apps: apps in split screen show as one pair on the taskbar, even while you're in it. Tap it to open both again, or hold it to pin it or add it to your home screen. With the three-way split set up, this includes splits you open without FoldDock
 - Swipe up on an icon for something more: a pop-up, one of the app's shortcuts, another app or an app pair. Hold an app and tap Swipe up to choose. Works on the home screen and in its app list

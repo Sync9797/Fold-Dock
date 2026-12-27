@@ -143,6 +143,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         if (e.className?.toString()?.contains("SoftInput") == true || pkg == keyboard()) { watchKeyboard(); return }
         val cls = e.className?.toString() ?: ""
         Log.d(TAG, "window $pkg $cls")
+        if (!cls.startsWith("android.")) Panes.came[pkg] = SystemClock.uptimeMillis()
         if (pkg == packageName && cls != SettingsActivity::class.java.name) return
         if (pkg in homes || cls.contains("Recents")) {
             homeLast = pkg == homeNow() && !cls.contains("Recents")
@@ -185,6 +186,8 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
     private var split: String? = null
     /** It was just asked for, so its apps may not be there yet. */
     private var splitUntil = 0L
+    /** The phone has shown this split in its list of windows, so it will also show when it ends. */
+    private var splitSeen = false
     private fun packages(pair: String) = Pairs.item(pair).apps.mapNotNull { Apps[it]?.pkg }
     private fun leaveSplit() { if (SystemClock.uptimeMillis() > splitUntil) split = null }
 
@@ -202,11 +205,11 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         splitUntil = SystemClock.uptimeMillis() + 7000
         enter(key); look(7500)
     }
-    private fun enter(key: String) { split = key; recent.removeAll(packages(key).toSet()); remember(key) }
+    private fun enter(key: String) { split = key; splitSeen = false; recent.removeAll(packages(key).toSet()); remember(key) }
 
     private val looker = java.util.concurrent.Executors.newSingleThreadExecutor()
     private val lookNow = Runnable {
-        runCatching { looker.execute { val l = Panes.now(); main.post { if (instance === this && l != null) seen(l) } } }
+        runCatching { looker.execute { val l = Panes.now()?.filter { it.split }; main.post { if (instance === this && l != null) seen(l) } } }
     }
     /** Checks for splits opened some other way, where the phone has been set up to tell. */
     private fun look(wait: Long) { if (Panes.ready(this)) { main.removeCallbacks(lookNow); main.postDelayed(lookNow, wait) } }
@@ -219,17 +222,19 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         val here = panes.mapNotNull { p -> p.all.reversed().firstNotNullOfOrNull { Apps.byPackage(it) }?.let { it to p } }.distinctBy { it.first.key }
         val apps = here.map { it.first }
         if (apps.size < 2 || HomeActivity.visible) {
-            if (SystemClock.uptimeMillis() < splitUntil) return
+            // Not seeing a split that was just opened from here says more about the looking.
+            if (SystemClock.uptimeMillis() < splitUntil || split != null && !splitSeen) return
             split = null
             if (was != null && current != null && !HomeActivity.visible && !onHome) remember(current!!)
         } else {
             val keys = apps.map { it.key }
             // One opened as a pair keeps its name, and any app floating over it.
-            if (was != null && Pairs.item(was).apps.containsAll(keys)) return
+            if (was != null && Pairs.item(was).apps.containsAll(keys)) { splitSeen = true; return }
             val (order, way) = Panes.shape(here.map { it.second })
             val known = recent.firstOrNull { Pairs.isKey(it) && Pairs.item(it).apps.toSet() == keys.toSet() }
             enter(Pairs.key(Item(Item.PAIR, title = known?.let { Pairs.item(it).title }.orEmpty(),
                 apps = order.map { p -> here.first { it.second === p }.first.key }.toMutableList()).apply { this.way = way }))
+            splitSeen = true
         }
         // The bar may have opened on what was true before.
         if (split != was && bar != null && menu == null && dropZones == null) { hideBar(); showBar() }

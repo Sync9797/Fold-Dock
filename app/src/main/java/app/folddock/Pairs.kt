@@ -281,8 +281,8 @@ object Panes {
             // The second name is the one that lands on the left.
             val done = when (way) {
                 "three" -> tell("startIntents", b, a, d, "0", "true")
-                "left" -> two(a, b) { third(d, RIGHT + BOTTOM) }
-                else -> two(a, d) { third(b, LEFT + BOTTOM) }
+                "left" -> two(a, b) { third(d, RIGHT + BOTTOM, it) }
+                else -> two(a, d) { third(b, LEFT + BOTTOM, it) }
             }
             main.postDelayed({
                 busy = false
@@ -307,58 +307,83 @@ object Panes {
         }
     }
 
-    /** Splits [left] and [right], waits for both to be there, then runs [next]. False when they never came, null when there is no telling. */
-    private fun two(left: String, right: String, next: () -> Boolean?): Boolean? {
+    /** When each app last came to the front, as the taskbar service saw it. */
+    val came = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
+     * Splits [left] and [right], waits for both to be there, then runs [next] with whether they were really seen.
+     * False only when nothing opened at all. Not every phone lists its panes in a way that can be read here, and opening
+     * it all again over a split that worked is worse than not trying.
+     */
+    private fun two(left: String, right: String, next: (Boolean) -> Boolean?): Boolean? {
+        val home = HomeActivity.visible
+        val before = now()?.map { it.pkg }.orEmpty()
+        val start = android.os.SystemClock.uptimeMillis()
         if (tell("startIntents", right, left, "0") != true) return false
-        var seen = false
-        repeat(20) {
+        var opened = false
+        for (n in 0 until 20) {
             Thread.sleep(200)
-            val now = shown() ?: return null
-            if (now.size >= 2) seen = true
-            if (now.any { it == left } && now.any { it == right }) { Thread.sleep(500); return next() ?: true }
+            val now = now()
+            val panes = now.orEmpty().filter { it.split }.map { it.pkg }
+            if (left in panes && right in panes) { Thread.sleep(500); return next(true) ?: true }
+            if (home && !HomeActivity.visible || panes.size > 1 ||
+                listOf(left, right).any { p -> p !in before && (now.orEmpty().any { it.pkg == p } || (came[p] ?: 0) > start) }) opened = true
+            if (now == null && n > 4 || opened && n > 9) break
         }
-        // Two panes with something else in them, such as a sign-in page, will do. Opening it all again would only get in the way.
-        return if (seen) next() else false
+        android.util.Log.d("FoldDock", "panes not seen, opened=$opened")
+        missed = "Asked for $left and $right, opened=$opened, android ${android.os.Build.VERSION.SDK_INT}, ${android.os.Build.DISPLAY}\n" + listed()
+        return if (opened) next(false) ?: true else if (now() == null) null else false
     }
 
-    /** Adds [pkg] in the corner [at]. One UI drops this without a word while it is still busy with the other two, so look, and ask again. */
-    private fun third(pkg: String, at: Int): Boolean? {
+    /**
+     * Adds [pkg] in the corner [at]. One UI drops this without a word while it is still busy with the other two, so look,
+     * and ask again. Only where looking works ([sure]), or it would open over and over.
+     */
+    private fun third(pkg: String, at: Int, sure: Boolean): Boolean? {
         for (n in 0 until 4) {
+            val start = android.os.SystemClock.uptimeMillis()
             val said = tell("startIntentToCell", pkg, "$at")
-            if (said != true) return said
+            if (said != true || !sure) return said
             for (t in 0 until 5) {
                 Thread.sleep(300)
-                val now = shown() ?: return true
+                val now = now()?.filter { it.split } ?: return true
                 // Gone home meanwhile: leave it.
-                if (now.size > 2 || now.isEmpty() || now.any { it == pkg }) return true
+                if (now.size > 2 || now.isEmpty() || now.any { it.pkg == pkg } || (came[pkg] ?: 0) > start) return true
             }
             android.util.Log.d("FoldDock", "panes third missing, try $n")
         }
         return true
     }
 
-    /**
-     * What the panes on screen are showing. Not the list of open apps, where those from a split that was
-     * left earlier still count as split. Null when the phone won't say.
-     */
-    private fun shown() = now()?.map { it.pkg }
-
-    /** One part of a split: the packages of its screens, front one first, and where it is. */
-    class Pane(val all: MutableList<String>, val at: Rect) { val pkg get() = all.first() }
+    /** An app on screen: the packages of its screens, front one first, where it is, and whether it is part of a split. */
+    class Pane(val all: MutableList<String>, val at: Rect, val split: Boolean) { val pkg get() = all.first() }
     private val name = Regex("ActivityRecord\\{\\S+ u\\d+ (\\S+)/")
     private val place = Regex("winConfig=\\{ ?mBounds=Rect\\((-?\\d+), (-?\\d+) - (-?\\d+), (-?\\d+)\\)")
 
+    /** How the phone listed its windows the last time a split couldn't be seen, for working out why. Kept until FoldDock closes. */
+    @Volatile var missed: String? = null; private set
+    private fun listed() = dumpsys("activity", "activities")?.lineSequence()
+        ?.filter { "Task{" in it || "* Hist " in it || "ResumedActivity" in it }?.map { it.trim().take(300) }?.take(60)?.joinToString("\n") ?: "No answer"
+
+    private val mode = Regex(" mode=(\\S+)")
+    private val whole = setOf("fullscreen", "freeform", "pinned", "undefined")
+
+    /**
+     * The apps on screen. Not the list of open apps, where those from a split that was left earlier still count as split.
+     * Null when the phone won't say.
+     */
     fun now(): List<Pane>? {
         val out = dumpsys("activity", "activities") ?: return null
         if ("* Task{" !in out || " visible=" !in out) return null
         val l = ArrayList<Pane>()
         // The part being read, and whether its place is still to come.
-        var pane: Pane? = null; var inside = false; var placed = false
+        var pane: Pane? = null; var inside = false; var placed = false; var split = false
         for (line in out.lineSequence()) {
-            if ("* Task{" in line) { pane = null; inside = "type=standard" in line && " visible=true" in line && line.contains("mode=multi-window", true) }
+            if ("* Task{" in line) { pane = null; inside = "type=standard" in line && " visible=true" in line
+                split = mode.find(line)?.groupValues?.get(1).let { it != null && it.lowercase() !in whole } }
             // Its front screen comes first.
             else if (inside && "* Hist " in line) name.find(line)?.groupValues?.get(1)?.let { p ->
-                pane?.all?.add(p) ?: Pane(mutableListOf(p), Rect()).let { pane = it; l += it; placed = false }
+                pane?.all?.add(p) ?: Pane(mutableListOf(p), Rect(), split).let { pane = it; l += it; placed = false }
             }
             else if (inside && !placed && "mOverrideConfig=" in line) place.find(line)?.let { m ->
                 val (x, y, r, b) = m.destructured; pane?.at?.set(x.toInt(), y.toInt(), r.toInt(), b.toInt()); placed = true
