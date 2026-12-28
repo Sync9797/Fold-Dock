@@ -72,7 +72,9 @@ class SettingsActivity : Activity() {
         Page("dots", "Notifications", "Dots on app icons", R.drawable.set_bell, ::dotsPage),
         Page("privacy", "Privacy and data", "Hidden apps, and what FoldDock can see", R.drawable.set_lock, ::privacyPage),
         Page("backup", "Backup", "Save or bring back your settings, layouts and sections", R.drawable.set_backup, ::backupPage),
-        Page("lab", "Experimental", "Folding glass, and other things that may not work", R.drawable.set_lab, ::labPage),
+        Page("lab", "Experimental", "Dynamic Glass and the desk clock", R.drawable.set_lab, ::labPage),
+        Page("glass", "Dynamic Glass", "The screen turns to frosted glass while you fold", R.drawable.set_glass, ::glassPage),
+        Page("clock", "Desk clock", "For a phone standing half open, with a quick settings button", R.drawable.pick_clock, ::clockPage),
         Page("setup", "Setup", "Default home app and permissions", R.drawable.set_info, ::setupPage),
         Page("updates", "Updates", "Get new versions of FoldDock", R.drawable.act_update, ::updatesPage),
     )
@@ -139,7 +141,7 @@ class SettingsActivity : Activity() {
 
     // ---- Moving between pages --------------------------------------------------------------
 
-    private fun parent(id: String) = when { id.startsWith("section:") -> "sections"; id == "hidden" -> "privacy"; else -> "" }
+    private fun parent(id: String) = when { id.startsWith("section:") -> "sections"; id == "hidden" -> "privacy"; id == "glass" || id == "clock" -> "lab"; else -> "" }
 
     private fun open(id: String) { at = id; fill(); scroll.scrollTo(0, 0) }
 
@@ -215,7 +217,8 @@ class SettingsActivity : Activity() {
             out += Found(p.name, p.sub, p)
             box = LinearLayout(this); card = null
             note = { t, s -> out += Found(t, s, p) }
-            p.fill()
+            // That one only leads to other pages.
+            if (p.id != "lab") p.fill()
         }
         note = null; box = outer; card = null
         out
@@ -243,7 +246,7 @@ class SettingsActivity : Activity() {
         else step("Taskbar service", if (TaskbarService.stuck(this)) "It's switched on, but Android has stopped it. Turn FoldDock taskbar off and on again"
         else "Accessibility access, needed to draw over other apps. If the switch is greyed " +
         "out, open Setup → App info, then ⋮ → Allow restricted settings", taskbarOn()) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-    private fun dotsStep() = step("Notification access", "Lets FoldDock see which apps have notifications", dotsOn()) {
+    private fun dotsStep() = step("Notification access", "Lets FoldDock see which apps have notifications, and what music plays", dotsOn()) {
         startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
     }
 
@@ -608,20 +611,49 @@ class SettingsActivity : Activity() {
         }
     }
 
+    private fun clockPage() {
+        newCard()
+        row("Show the clock", "Stand the phone half open. Touch the clock for its close button", text("Open", 15f, pal.accent)).setOnClickListener { DeskActivity.show(this) }
+        row("Quick settings button", "Opens the clock from the panel at the top, and closes it again", text("Add", 15f, pal.accent)).setOnClickListener {
+            fun say(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+            runCatching {
+                getSystemService(android.app.StatusBarManager::class.java).requestAddTileService(android.content.ComponentName(this, ClockTile::class.java), "Desk clock",
+                    android.graphics.drawable.Icon.createWithResource(this, R.drawable.pick_clock), mainExecutor) { r ->
+                    if (r == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) say("It's already in your quick settings")
+                    else if (r >= 1000) say("Edit your quick settings and drag Desk clock in")
+                }
+            }.onFailure { say("Edit your quick settings and drag Desk clock in") }
+        }
+        if (getSystemService(android.hardware.SensorManager::class.java).getDefaultSensor(android.hardware.Sensor.TYPE_HINGE_ANGLE) != null)
+            toggle("Open by itself", DeskStand.KEY, false, "When you put the phone down half open on the FoldDock home screen. It closes when you open the phone flat")
+        head("Look")
+        toggle("Seconds", "desk_seconds", false)
+        toggle("Own brightness", "desk_own", false, "Off uses your phone's brightness") { box.post { fill() } }
+        if (Prefs.of(this).getBoolean("desk_own", false)) slider("Brightness", "desk_light", 30, 5, 100, 5)
+        head("Music")
+        row("What's playing", "Shows the song, with buttons, when music plays. Android only allows that with notification access", null)
+        dotsStep()
+    }
+
+    /** Each experiment has a page of its own. */
     private fun labPage() {
-        head("Folding glass")
-        toggle("Folding glass", FoldGlass.KEY, false, "The screen turns to frosted glass while you open or close the phone. An experiment, which may not work well on every phone") {
+        for (id in listOf("glass", "clock")) pages.first { it.id == id }.let { p -> newCard(); link(p.name, p.sub, p.icon) { open(p.id) } }
+    }
+
+    private fun glassPage() {
+        newCard()
+        toggle("Dynamic Glass", FoldGlass.KEY, false, "The screen turns to frosted glass while you open or close the phone. An experiment, which may not work well on every phone") {
             FoldGlass.sync(this)
             // It stays with Android as long as it is switched on there, so stop it from here as well.
             if (!FoldGlass.wanted(this)) GlassService.instance?.disableSelf()
-            box.postDelayed({ if (at == "lab") fill() }, 400)
+            box.postDelayed({ if (at == "glass") fill() }, 400)
         }
         if (!FoldGlass.wanted(this)) {
             row("What it needs", "Its own accessibility switch, apart from the taskbar's, as it has to take a picture of the screen each time you fold. The picture stays in memory for that moment, and is never saved or sent", null)
             return
         }
         val on = GlassService.instance != null
-        step("Allow it to see the screen", "Turn on FoldDock folding glass under Accessibility. On Samsung phones it's under Installed apps. The picture it takes stays in memory, and is never saved or sent", on) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        step("Allow it to see the screen", "Turn on FoldDock Dynamic Glass under Accessibility. On Samsung phones it's under Installed apps. The picture it takes stays in memory, and is never saved or sent", on) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         val live = Hinge.allowed(this)
         step("Follow the hinge", if (live) (if (GlassService.instance?.following == true) "Works: your phone gives the exact angle through Shizuku" else "On, but no exact angle has come in yet. Until then the glass goes by the phone's motion sensor") +
             ". Shizuku has to be started again after the phone restarts"
@@ -631,6 +663,7 @@ class SettingsActivity : Activity() {
         if (on) row("See an example", "Plays it on the screen you're using, without folding", text("Play", 15f, pal.accent)).setOnClickListener { GlassService.instance?.play() }
         head("Look")
         choice("Which half moves", "glass_half", "left", linkedMapOf("left" to "The left one", "right" to "The right one", "both" to "Both"))
+        row("Held sideways", "The top half moves, unless both do", null)
         slider("Blur", "glass_blur", 100, 20, 200, 10)
         slider("Darkness", "glass_dim", 100, 0, 150, 10)
         if (on) {
@@ -939,7 +972,7 @@ class SettingsActivity : Activity() {
             unlock { Prefs.of(this).edit().putBoolean("hidden_lock", !sw.isChecked).apply(); fill() }
         }
         head("Your data")
-        row("Nothing leaves your phone", "The internet is only used to look for updates on GitHub. The taskbar sees which app is open, not what's in it. Only the experimental folding glass takes pictures of the screen, if you turn it on, and it keeps none", null)
+        row("Nothing leaves your phone", "The internet is only used to look for updates on GitHub. The taskbar sees which app is open, not what's in it. Only the experimental Dynamic Glass takes pictures of the screen, if you turn it on, and it keeps none", null)
         link("What the app search finds", "Contacts are left out unless you turn them on", R.drawable.set_search) { open("search") }
     }
 

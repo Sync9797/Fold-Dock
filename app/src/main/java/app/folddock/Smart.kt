@@ -44,7 +44,7 @@ object Actions {
     val names = linkedMapOf(
         "none" to "Nothing", "notifications" to "Notifications", "quick_settings" to "Quick settings", "lock" to "Lock screen",
         "search" to "FoldDock search", "drawer" to "All apps", "finder" to "Samsung Finder", "google" to "Google search", "duck" to "DuckDuckGo search", "discover" to "Google Discover",
-        "voice" to "Google voice", "lens" to "Google Lens", "ai_select" to "Samsung AI Select", "recents" to "Recent apps", "screenshot" to "Screenshot",
+        "voice" to "Google voice", "lens" to "Google Lens", "ai_select" to "Samsung AI Select", "recents" to "Recent apps", "screenshot" to "Screenshot", "clock" to "Desk clock",
     )
 
     private fun go(c: Context, vararg tries: Intent) = tries.any { i ->

@@ -26,7 +26,7 @@ others). It puts an invisible strip on the bottom edge:
 - **The very bottom edge**: belongs to Android. FoldDock sees the start of the swipe, then loses it, and
   shows the taskbar only if the same app gets focus back.
 
-It cannot read or see the screen (`canRetrieveWindowContent=false`, no screenshots). The folding glass, an experiment that is off by default, is a separate service with its own switch. It takes a picture of the screen when the phone is folded or unfolded, keeps it in memory only, and drops it when the screen goes off. Contacts are only read if you turn them on for the app search, and stay on the phone. The internet is only used to look for updates on GitHub.
+It cannot read or see the screen (`canRetrieveWindowContent=false`, no screenshots). Dynamic Glass, an experiment that is off by default, is a separate service with its own switch. It takes a picture of the screen when the phone is folded or unfolded, keeps it in memory only, and drops it when the screen goes off. With notification access, the desk clock shows what music plays. That is not kept or sent either. Contacts are only read if you turn them on for the app search, and stay on the phone. The internet is only used to look for updates on GitHub.
 
 It works with any default launcher: Settings → Just the taskbar. FoldDock doesn't have to be the home app.
 
@@ -59,6 +59,8 @@ pop-up window (drop in the middle).
 | `Glass.kt` | Samsung's own blur, where the phone has it |
 | `FoldGlass.kt` | Experiment: the screen as frosted glass while folding, in a service of its own |
 | `Hinge.kt` | How far the phone is open, from the public sensor, the gyroscope and, through Shizuku, the system log and the list of sensor readings |
+| `DeskClock.kt` | The desk clock, its quick settings button, and opening it when the phone stands half open |
+| `ThreeRow.kt` | Three apps, two at a time, with the third as a tab at the edge |
 | `Pairs.kt` | App pairs, two to four apps behind one icon, and Samsung's three-way split |
 | `ShizukuHelp.kt` | Asks Shizuku for the permissions that split and the repair need |
 | `Repair.kt` | Turns the taskbar's switch off and on again when Android has stopped it |
@@ -83,7 +85,7 @@ pop-up window (drop in the middle).
 - Google only lets system launchers place Discover inside a home page, so it opens as its own screen.
 - Samsung doesn't document how to open AI Select either. FoldDock looks through Samsung Capture's shortcuts, services and screens for it, and the Taskbar settings let you pick one.
 - Samsung doesn't document how to open Finder. Since One UI 6 it is a search screen inside One UI Home, so that is tried first. If it fails, pick a screen under Search and Google, or use Copy Finder details there.
-- Samsung only tells apps when the phone is shut, half open or flat. In between, the folding glass goes by the gyroscope, which is an estimate and can't tell folding from turning the whole phone. Shizuku can give the exact angle if the phone's system log or list of sensor readings has it, which isn't documented and may differ per phone. It stays away on the lock screen and over apps that don't allow screenshots.
+- Samsung only tells apps when the phone is shut, half open or flat. In between, Dynamic Glass goes by the gyroscope, which is an estimate and can't tell folding from turning the whole phone. Shizuku can give the exact angle if the phone's system log or list of sensor readings has it, which isn't documented and may differ per phone. It stays away on the lock screen and over apps that don't allow screenshots.
 - The drawer blur uses Android's window blur, which some phones turn off, for example in power saving.
 
 ## Credits and licences
@@ -93,7 +95,7 @@ Their licences ship with the app, in [`licenses.txt`](app/src/main/assets/licens
 
 These public projects showed how One UI behaves where Samsung doesn't document it: [MultiTasker](https://github.com/JustBuddy/multitasker) for the split screen
 commands, [sesl-androidx](https://github.com/tribalfs/sesl-androidx) for the blur, and [duo-open](https://github.com/marcoazeem/duo-open),
-[duo-open-for-galaxy](https://github.com/OrangeHubX/duo-open-for-galaxy) and [duo-fold-live](https://github.com/joeconsorti/duo-fold-live) for the hinge and the look of the folding glass. No code was taken from any of them.
+[duo-open-for-galaxy](https://github.com/OrangeHubX/duo-open-for-galaxy) and [duo-fold-live](https://github.com/joeconsorti/duo-fold-live) for the hinge and the look of Dynamic Glass. No code was taken from any of them.
 
 Google, DuckDuckGo, Samsung and other names and logos belong to their owners. FoldDock is not made or endorsed by them.
 

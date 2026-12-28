@@ -59,6 +59,8 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
     var front: String? = null; private set
     /** Packages, and splits as the key of their pair. The last used comes first. */
     private val recent = ArrayDeque<String>()
+    private var tab: RowTab? = null
+    private var tabMenu: View? = null
     private val onApps: () -> Unit = { if (bar != null && !Apps.dotsOnly) { hideBar(); showBar() } }
 
     override fun onServiceConnected() {
@@ -78,7 +80,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         runCatching { unregisterReceiver(screen) }
         Prefs.of(this).unregisterOnSharedPreferenceChangeListener(this)
         main.removeCallbacksAndMessages(null)
-        if (::wm.isInitialized) { hidePanel(); hideBar(); slid(); dropStrip() }
+        if (::wm.isInitialized) { hidePanel(); hideBar(); slid(); dropStrip(); dropTab() }
         looker.shutdown()
         super.onDestroy()
     }
@@ -86,7 +88,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
     /** Keeps the strip off the lock screen, where it would block the swipe to unlock. */
     private val screen = object : BroadcastReceiver() {
         override fun onReceive(c: Context?, i: Intent?) {
-            if (i?.action == Intent.ACTION_SCREEN_OFF && ::wm.isInitialized) { hidePanel(); hideBar(); slid(); dropStrip(); main.removeCallbacks(keyboardCheck) } else homeChanged()
+            if (i?.action == Intent.ACTION_SCREEN_OFF && ::wm.isInitialized) { hidePanel(); hideBar(); slid(); dropStrip(); dropTab(); main.removeCallbacks(keyboardCheck) } else homeChanged()
         }
     }
     private val locked get() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
@@ -100,7 +102,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
     override fun onConfigurationChanged(c: Configuration) { super.onConfigurationChanged(c); if (::wm.isInitialized) rebuild() }
 
     private fun rebuild() {
-        if (::wm.isInitialized) { hidePanel(); hideBar(); slid(); dropStrip() }
+        if (::wm.isInitialized) { hidePanel(); hideBar(); slid(); dropStrip(); dropTab() }
         val d = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
         ctx = createDisplayContext(d).createWindowContext(LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, null)
         wm = ctx.getSystemService(WindowManager::class.java)
@@ -118,7 +120,9 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
     fun homeChanged() {
         if (!::wm.isInitialized) return
         typing = false
-        if (HomeActivity.visible) {
+        main.post(rowNow)
+        if (DeskActivity.open) { cancelPending(); hidePanel(); hideBar(); dropStrip() }
+        else if (HomeActivity.visible) {
             cancelPending(); hideBar(); leaveSplit()
             // The dock stands in for the taskbar at home, unless it is hidden or the taskbar is wanted as well.
             if (Prefs.homeBar(ctx) && !HomeActivity.covered && Prefs.taskbarHere(ctx) && !locked) addStrip() else dropStrip()
@@ -147,6 +151,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         if (pkg == packageName && cls != SettingsActivity::class.java.name) return
         if (pkg in homes || cls.contains("Recents")) {
             homeLast = pkg == homeNow() && !cls.contains("Recents")
+            if (!cls.startsWith("android.")) dropTab()
             // Recents also opens mid-swipe. Keep the bar up and wait to see where focus lands.
             if (SystemClock.uptimeMillis() < armedUntil) { main.removeCallbacks(settle)
                 // Recents is slow to come and go when it hasn't been used for a while.
@@ -173,6 +178,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
                 else { split = null; remember(pkg) }
             }
             if (new) look(900)
+            main.removeCallbacks(rowNow); main.postDelayed(rowNow, 250)
         }
     }
 
@@ -204,6 +210,55 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         val key = Pairs.key(i)
         splitUntil = SystemClock.uptimeMillis() + 7000
         enter(key); look(7500)
+        dropTab(); if (ThreeRow.isRow(i)) main.postDelayed(rowNow, 1800)
+    }
+
+    // ---- Three in a row: the tab for the one that isn't on screen ----------------------------------------
+
+    private val rowNow = Runnable { row() }
+    private fun dropTab() { main.removeCallbacks(rowNow); tab?.hide(); tab = null; dropTabMenu() }
+    private fun dropTabMenu() { tabMenu?.let { runCatching { wm.removeViewImmediate(it) } }; tabMenu = null }
+
+    /** Shows the tab for as long as the row is what's on screen. */
+    private fun row() {
+        if (!::wm.isInitialized) return
+        val i = split?.let { Pairs.item(it) }?.takeIf { ThreeRow.isRow(it) }
+        if (i == null || !ctx.isInner || HomeActivity.visible || DeskActivity.open || onHome || locked || i.apps.any { Apps[it] == null }) { dropTab(); return }
+        val now = tab
+        if (now != null && now.item.apps == i.apps) return
+        dropTab()
+        tab = RowTab(ctx, wm, i, { ThreeRow.open(this, ThreeRow.turn(i)) }, ::rowMenu).takeIf { it.show() }
+        main.postDelayed(rowCheck, 5000)
+    }
+    /** A split can end without a word, such as by dragging its divider to the side. */
+    private val rowCheck: Runnable = object : Runnable { override fun run() { main.removeCallbacks(this); if (tab != null) { if (SystemClock.uptimeMillis() > splitUntil) look(0); main.postDelayed(this, 5000) } } }
+
+    @SuppressLint("RtlHardcoded")
+    private fun rowMenu(t: RowTab) {
+        dropTabMenu()
+        val l = t.item.apps.mapNotNull { Apps[it] }
+        if (l.size < 3) return
+        val on = l.take(2)
+        val acts = mutableListOf(Act(R.drawable.act_split, "Swap with ${l[1].label}") { ThreeRow.open(this, ThreeRow.turn(t.item)) })
+        if (Panes.can(this, l)) acts += Act(R.drawable.act_all, "Show all three") { Pairs.open(this, Item(Item.PAIR, title = t.item.title, apps = t.item.apps).apply { way = "three" }) }
+        acts += Act(R.drawable.act_remove, "Close the tab") { endRow(Item(Item.PAIR, apps = on.map { it.key }.toMutableList()).apply { way = "columns" }) }
+        val box = FrameLayout(ctx).apply { setOnClickListener { dropTabMenu() } }
+        val m = actMenuView(ctx, t.app?.label ?: "", acts, emptyList()) { dropTabMenu() }
+        box.addView(m, FrameLayout.LayoutParams(ctx.dp(270), -2, Gravity.TOP or Gravity.RIGHT).apply { rightMargin = ctx.dp(42) })
+        m.addOnLayoutChangeListener { v, _, _, _, _, _, _, _, _ -> v.translationY = (t.middle - v.height / 2f).coerceIn(ctx.dp(24).toFloat(), (box.height - v.height - ctx.dp(24)).coerceAtLeast(ctx.dp(24)).toFloat()) }
+        val lp = params(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, LayoutParams.FLAG_NOT_FOCUSABLE).apply { title = "FoldDock row menu" }
+        if (runCatching { wm.addView(box, lp) }.isSuccess) tabMenu = box
+    }
+    /** The row is over. [to] is what stays on screen. */
+    private fun endRow(to: Item) {
+        enter(Pairs.key(to))
+        dropTab()
+    }
+    /** The two apps on screen, if a third can join them. */
+    private fun two() = split?.takeIf { ctx.isInner }?.let { Pairs.item(it) }?.takeIf { it.apps.size == 2 && it.way !in setOf("rows", "beside", "above") }
+    private fun joinRow(i: Item, a: AppInfo) {
+        enter(Pairs.key(Item(Item.PAIR, apps = (i.apps + a.key).toMutableList()).apply { way = ThreeRow.WAY }))
+        row()
     }
     private fun enter(key: String) { split = key; splitSeen = false; recent.removeAll(packages(key).toSet()); remember(key) }
 
@@ -236,6 +291,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
                 apps = order.map { p -> here.first { it.second === p }.first.key }.toMutableList()).apply { this.way = way }))
             splitSeen = true
         }
+        if (split != was) row()
         // The bar may have opened on what was true before.
         if (split != was && bar != null && menu == null && dropZones == null) { hideBar(); showBar() }
     }
@@ -578,6 +634,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         showMenu(appMenuView(ctx, a, listOf(
             Act(R.drawable.act_split, "Split view") { split(a, false) },
             Act(R.drawable.act_popup, "Pop-up") { Apps.launchPopup(this, a) },
+            *(two()?.takeIf { a.key !in it.apps && a.user == Process.myUserHandle() }?.let { i -> arrayOf(Act(R.drawable.act_pair, "Third app") { joinRow(i, a) }) } ?: emptyArray()),
             Act(if (pinned) R.drawable.act_remove else R.drawable.act_pin, if (pinned) "Unpin" else "Pin") { togglePin(a) },
         )) { hideBar(); hidePanel() }, ctx.dp(290))
     }

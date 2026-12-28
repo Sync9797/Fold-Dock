@@ -41,6 +41,7 @@ object Pairs {
         val more = when (n) { 2 -> ""; 3 -> ", one floating"; else -> ", two floating" }
         val m = linkedMapOf("" to "Split screen, phone decides$more", "columns" to "Split left and right$more", "rows" to "Split top and bottom$more")
         if (n > 2) { val last = if (n > 3) ", one floating" else ""
+            if (n == 3) m[ThreeRow.WAY] = "Two at a time, the third as a tab"
             m["three"] = "Three across$last"; m["left"] = "One left, two right$last"; m["right"] = "Two left, one right$last" }
         if (n < 4) { m["beside"] = "Pop-ups, left to right"; m["above"] = "Pop-ups, top to bottom" } else m["grid"] = "Pop-ups, two by two"
         return m
@@ -58,6 +59,7 @@ object Pairs {
             "three" -> listOf(RectF(0f, 0f, .5f, 1f), RectF(.5f, 0f, .75f, 1f), RectF(.75f, 0f, 1f, 1f))
             "left" -> listOf(RectF(0f, 0f, .5f, 1f), RectF(.5f, 0f, 1f, .5f), RectF(.5f, .5f, 1f, 1f))
             "right" -> listOf(RectF(0f, 0f, .5f, .5f), RectF(0f, .5f, .5f, 1f), RectF(.5f, 0f, 1f, 1f))
+            ThreeRow.WAY -> listOf(RectF(0f, 0f, .44f, 1f), RectF(.44f, 0f, .88f, 1f), RectF(.88f, .3f, 1f, .7f))
             "columns" -> listOf(RectF(0f, 0f, .5f, 1f), RectF(.5f, 0f, 1f, 1f))
             "rows" -> listOf(RectF(0f, 0f, 1f, .5f), RectF(0f, .5f, 1f, 1f))
             else -> return places(if (inner) "columns" else "rows", n, inner)
@@ -114,10 +116,12 @@ object Pairs {
         p.color = Palette(c).raised; p.alpha = 215
         if (tile) cv.drawRoundRect(1f, 1f, s - 1f, s - 1f, s * 0.32f, s * 0.32f, p)
         p.alpha = 255
-        val m = s * 0.42f; val near = s * 0.07f; val far = s - near - m; val mid = (s - m) / 2
-        val l = i.apps.mapNotNull { Apps[it] }.take(MOST); val w = way(i)
+        val w = way(i); val row = w == ThreeRow.WAY && i.apps.size == 3
+        val m = s * if (row) 0.3f else 0.42f; val near = s * 0.07f; val far = s - near - m; val mid = (s - m) / 2
+        val l = i.apps.mapNotNull { Apps[it] }.take(MOST)
         val spots = when {
             l.size > 3 -> listOf(near to near, far to near, near to far, far to far)
+            row && l.size == 3 -> listOf(s * .03f to mid, mid to mid, s * .67f to mid)
             l.size == 3 && w == "left" -> listOf(near to mid, far to near, far to far)
             l.size == 3 && w == "right" -> listOf(near to near, near to far, far to mid)
             l.size == 3 -> listOf(near to near, far to near, mid to far)
@@ -134,6 +138,7 @@ object Pairs {
         val w = i.way.takeIf { it in ways(l.size) } ?: ""
         when {
             w == "beside" || w == "above" || w == "grid" -> Apps.launchPopups(c, l, places(w, l.size, c.isInner))
+            w == ThreeRow.WAY && c.isInner -> ThreeRow.open(c, i)
             real(w) && c.isInner && Panes.can(c, l.take(3)) -> { TaskbarService.instance?.splitting(i); Panes.open(c, l, w) }
             // Without real panes, the nearest thing is two split with the rest over them.
             w == "columns" || real(w) && c.isInner -> Apps.launchSplit(c, l[0], l[1], SplitActivity.RIGHT, l.drop(2), i)
@@ -150,7 +155,7 @@ object Pairs {
         fun show(apps: List<String>, way: String, chosen: Int) {
             removeAllViews()
             // Three panes only fit the wide screen, so that is the one to show.
-            val inner = context.isInner || real(way)
+            val inner = context.isInner || real(way) || way == ThreeRow.WAY
             val m = context.getSystemService(WindowManager::class.java).maximumWindowMetrics.bounds
             val shape = if (inner && !context.isInner) .84f else (m.width().toFloat() / m.height()).coerceIn(.4f, 1.6f)
             val h = context.dp(if (shape > 1) 150 else 190); val w = (h * shape).toInt(); val edge = context.dp(5)
@@ -217,6 +222,7 @@ object Pairs {
                 real(way) && !ready -> "Needs a one-time setup, with Shizuku or a computer. Until then, and on the cover screen, two are split and the rest float"
                 real(way) -> "On the cover screen, two are split and the rest float"
                 (way == "columns" || way == "rows") && !Panes.samsung -> "Only Samsung phones follow this, so yours may split the other way"
+                way == ThreeRow.WAY -> "The first app stays. The other two take turns on the right: tap the tab at the edge to swap them. On the cover screen, two are split and the third floats"
                 way == "" -> "Your phone picks left and right or top and bottom"
                 else -> ""
             }

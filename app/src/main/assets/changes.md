@@ -1,3 +1,10 @@
+## 0.31
+- Settings, Experimental now has a page for each experiment: Dynamic Glass, which is the new name of the folding glass, and the new Desk clock
+- Desk clock: stand the phone half open, with the time and date on one half, and your next alarm, battery and music buttons on the other. Open it from its page, with a gesture, or with a button in your quick settings panel, which also closes it. It can open by itself when you put the phone down half open on the home screen. That is off until you turn it on
+- Three apps, two at a time: a new way for a pair of three apps on the inner screen. Two are side by side and the third waits as a tab at the right edge. Tap the tab to swap it in, hold it for more, or drag it up and down
+- With two apps side by side, hold an app in the taskbar and tap Third app to add it as the tab
+- Dynamic Glass: it now follows the hinge when you hold the phone sideways
+
 ## 0.30
 - Folding glass: it stays while you hold the phone half open, instead of clearing by itself. Touch the screen to clear it
 - Folding glass: it keeps moving as you close or open the phone further. Between the few positions that Samsung tells apps, it now goes by the phone's motion sensor, without Shizuku

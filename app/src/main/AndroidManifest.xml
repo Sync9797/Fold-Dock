@@ -92,6 +92,25 @@
             android:taskAffinity="app.folddock.split"
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|uiMode|keyboard|keyboardHidden|navigation|colorMode|fontScale|locale|layoutDirection"
             android:theme="@style/Split" />
+        <activity
+            android:name=".DeskActivity"
+            android:exported="false"
+            android:label="Desk clock"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="fullSensor"
+            android:taskAffinity="app.folddock.desk"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density|uiMode|keyboard|keyboardHidden|navigation"
+            android:theme="@style/Desk" />
+        <service
+            android:name=".ClockTile"
+            android:exported="true"
+            android:icon="@drawable/pick_clock"
+            android:label="Desk clock"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter><action android:name="android.service.quicksettings.action.QS_TILE" /></intent-filter>
+            <meta-data android:name="android.service.quicksettings.TOGGLEABLE_TILE" android:value="true" />
+        </service>
         <!-- How Shizuku hands over its connection. Only the system and Shizuku can reach it. -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
@@ -112,7 +131,7 @@
             android:name=".GlassService"
             android:enabled="false"
             android:exported="true"
-            android:label="FoldDock folding glass"
+            android:label="FoldDock Dynamic Glass"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/glass_service" />

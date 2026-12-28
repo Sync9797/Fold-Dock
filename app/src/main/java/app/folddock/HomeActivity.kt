@@ -161,9 +161,11 @@ class HomeActivity : Activity() {
     }
     override fun onStop() { super.onStop(); started = false; forget(); AutoBackup.maybe(this); Pins.sweep(this); endResize(); Widgets.leave(this, this); closeDrawer(false); closeEdit()
         Prefs.of(this).unregisterOnSharedPreferenceChangeListener(onPrefs); main.removeCallbacks(sync) }
+    private val stand by lazy { DeskStand(this) }
+    override fun onUserInteraction() { super.onUserInteraction(); stand.touched() }
     override fun onResume() {
         super.onResume()
-        dots.wake()
+        dots.wake(); stand.start()
         visible = true; covered = drawerOpen || edit != null; Apps.start(this); TaskbarService.instance?.homeChanged()
         catchUp()
         if (Widgets.borrowed) { Widgets.borrowed = false; renderBar() }
@@ -218,7 +220,7 @@ class HomeActivity : Activity() {
         root.requestApplyInsets()
     }
 
-    override fun onPause() { super.onPause(); main.removeCallbacks(checkBar); popup?.dismiss(); closeFrame(); visible = false; TaskbarService.instance?.homeChanged() }
+    override fun onPause() { super.onPause(); stand.stop(); main.removeCallbacks(checkBar); popup?.dismiss(); closeFrame(); visible = false; TaskbarService.instance?.homeChanged() }
     override fun onDestroy() { Apps.unobserve(onApps); popup?.dismiss(); super.onDestroy() }
 
     override fun onNewIntent(i: Intent) {
@@ -471,6 +473,7 @@ class HomeActivity : Activity() {
             "search" -> true.also { openDrawer(); drawer.showKeyboard() }
             "drawer" -> true.also { openDrawer() }
             "discover" -> leftPage()
+            "clock" -> true.also { DeskActivity.show(this) }
             "none" -> true
             else -> if (name.startsWith("app:")) Apps[name.drop(4)]?.let { Apps.launch(this, it); true } ?: false
             else { if (TaskbarService.instance?.run(name) != true) { if (TaskbarService.stuck(this)) barStopped() else if (!TaskbarService.on(this)) needService() }; true }
