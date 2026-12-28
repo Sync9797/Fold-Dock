@@ -1,0 +1,350 @@
+package app.folddock
+
+import android.accessibilityservice.AccessibilityService
+import android.annotation.SuppressLint
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.PixelFormat
+import android.graphics.RuntimeShader
+import android.graphics.Shader
+import android.hardware.display.DisplayManager
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.provider.Settings
+import android.util.Log
+import android.view.Choreographer
+import android.view.Display
+import android.view.View
+import android.view.WindowManager
+import android.view.WindowManager.LayoutParams
+import android.view.accessibility.AccessibilityEvent
+import java.util.concurrent.Executors
+
+/**
+ * An experiment: the screen turns to frosted glass while the phone is opened or closed, as if its picture stayed where it was
+ * and the glass moved over it. That takes a picture of the screen, so it is a service of its own that is off, and not even
+ * listed, until asked for. The taskbar's service still can't see the screen.
+ */
+object FoldGlass {
+    const val KEY = "glass_on"
+    fun wanted(c: Context) = Prefs.of(c).getBoolean(KEY, false)
+    private fun me(c: Context) = ComponentName(c, GlassService::class.java)
+    /** Android's switch for it. */
+    fun on(c: Context) = Settings.Secure.getString(c.contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+        .split(':').any { ComponentName.unflattenFromString(it) == me(c) }
+    /** Lists or hides the service, going by the setting. */
+    fun sync(c: Context) {
+        val to = if (wanted(c)) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+        if (c.packageManager.getComponentEnabledSetting(me(c)) != to) runCatching { c.packageManager.setComponentEnabledSetting(me(c), to, PackageManager.DONT_KILL_APP) }
+    }
+
+    /**
+     * The picture lies flat, where the open screen will be. Each point looks through the tilted glass at the picture behind it.
+     * It is sharp at the hinge, and towards the free edge it blurs with the cube of the distance and gets darker.
+     */
+    const val LOOK = """
+        uniform shader a0; uniform shader a1; uniform shader a2;
+        uniform shader b0; uniform shader b1; uniform shader b2;
+        uniform float2 size; uniform float hinge; uniform float reach; uniform float eye; uniform float moves;
+        uniform float tilt; uniform float amount; uniform float blur; uniform float dim; uniform float through;
+
+        half4 a(float2 p, float far) { return far < 1.0 ? mix(a0.eval(p), a1.eval(p), half(far)) : mix(a1.eval(p), a2.eval(p), half(far - 1.0)); }
+        half4 b(float2 p, float far) { return far < 1.0 ? mix(b0.eval(p), b1.eval(p), half(far)) : mix(b1.eval(p), b2.eval(p), half(far - 1.0)); }
+
+        half4 main(float2 at) {
+            float side = at.x < hinge ? -1.0 : 1.0;
+            float still = moves * side < -0.5 ? 1.0 : 0.0;
+            float d = abs(at.x - hinge);
+            float u = clamp(d / reach, 0.0, 1.0) * (1.0 - still);
+            float turn = tilt * (1.0 - still);
+            float away = size.x * 2.4;
+            float2 e = float2(eye, size.y * 0.5);
+            float2 glass = float2(hinge + side * d * cos(turn), at.y);
+            float2 p = e + (glass - e) * (away / max(away - d * sin(turn), away * 0.3));
+
+            float r = blur * amount * (0.12 * u + 0.88 * u * u * u);
+            float far = clamp(log2(max(r, 1.0) / 2.0) / 2.5, 0.0, 2.0);
+            half4 sum = half4(0.0);
+            float spin = fract(sin(dot(at, float2(12.9898, 78.233))) * 43758.5453) * 6.2832;
+            for (int i = 0; i < 6; i++) {
+                float n = float(i);
+                float2 q = p + r * 0.7 * sqrt((n + 0.5) / 6.0) * float2(cos(n * 2.39996 + spin), sin(n * 2.39996 + spin));
+                half4 s = a(q, far);
+                if (through > 0.0) s = mix(s, b(q, far), half(through));
+                sum += s;
+            }
+            half3 col = sum.rgb / 6.0;
+
+            float shade = 1.0 - dim * amount * (0.10 + 0.90 * u * sqrt(u)) * (1.0 - still);
+            // Light catching the glass, and the bend itself.
+            float sheen = amount * u * (1.0 - u) * 0.16 * (1.0 - still);
+            float bend = 1.0 - 0.22 * amount * exp(-d * d / (size.x * size.x * 0.00012)) * (hinge > 1.0 && hinge < size.x - 1.0 ? 1.0 : 0.0);
+            return half4(half3(clamp((float3(col) * shade + sheen * 0.35) * bend, 0.0, 1.0)), 1.0);
+        }
+    """
+}
+
+@SuppressLint("AccessibilityPolicy")
+class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenceChangeListener {
+    private val main = Handler(Looper.getMainLooper())
+    private val work = Executors.newSingleThreadExecutor()
+    private var hinge: Hinge? = null
+    private lateinit var ctx: Context
+    private lateinit var wm: WindowManager
+    private var pane: Pane? = null
+    private var inner = false
+
+    /** A picture of the screen, and smaller ones to blur it with. [of] is what was open. Never leaves memory. */
+    private class Shot(val all: Bitmap, val mid: Bitmap, val small: Bitmap, val w: Int, val h: Int, val of: String?)
+    /** The last ones of the inner and the cover screen, for the moment after switching to it. Dropped when the screen goes off. */
+    private var lastInner: Shot? = null; private var lastCover: Shot? = null
+    private var asked = 0L
+
+    override fun onServiceConnected() {
+        instance = this
+        Prefs.of(this).registerOnSharedPreferenceChangeListener(this)
+        registerReceiver(screen, IntentFilter().apply { addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT) })
+        attach(); wake()
+    }
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        Prefs.of(this).unregisterOnSharedPreferenceChangeListener(this)
+        runCatching { unregisterReceiver(screen) }
+        sleep(); main.removeCallbacksAndMessages(null); work.shutdown()
+        super.onDestroy()
+    }
+    override fun onAccessibilityEvent(e: AccessibilityEvent) {}
+    override fun onInterrupt() {}
+    override fun onSharedPreferenceChanged(p: SharedPreferences?, k: String?) {
+        if (k == "glass_live" && hinge != null) { sleep(); wake() }
+    }
+
+    private val screen = object : BroadcastReceiver() {
+        override fun onReceive(c: Context?, i: Intent?) { if (i?.action == Intent.ACTION_SCREEN_OFF) sleep() else wake() }
+    }
+    private fun wake() {
+        if (!getSystemService(PowerManager::class.java).isInteractive) return
+        // Shizuku may have been started since.
+        hinge?.listen() ?: Hinge(this) { moving() }.let { hinge = it; it.start() }
+    }
+    private fun sleep() { hinge?.stop(); hinge = null; clear(); lastInner = null; lastCover = null; play = 0 }
+
+    private fun attach() {
+        val d = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        ctx = createDisplayContext(d).createWindowContext(LayoutParams.TYPE_ACCESSIBILITY_OVERLAY, null)
+        wm = ctx.getSystemService(WindowManager::class.java)
+        inner = ctx.isInner
+    }
+
+    /** The other screen has come on, or the phone was turned. */
+    override fun onConfigurationChanged(c: Configuration) {
+        super.onConfigurationChanged(c)
+        val was = inner; val size = pane?.let { it.w to it.h }
+        attach()
+        if (was == inner) { val b = wm.maximumWindowMetrics.bounds; if (size != null && size != b.width() to b.height()) clear(); return }
+        clear()
+        val h = hinge ?: return
+        if (play > 0 || SystemClock.uptimeMillis() - h.moved > 2500) return
+        if (locked()) return
+        Log.d(TAG, "glass switched to ${if (inner) "inner" else "cover"} at ${h.angle()}")
+        opened = SystemClock.uptimeMillis(); tries = 0
+        val known = (if (inner) lastInner else lastCover)?.takeIf { it.of != null && it.of == open() }
+        // With no smooth angle, it starts from where this screen comes on.
+        if (!h.live) h.jump(if (inner) 90f else 60f)
+        // Seen before with the same thing open, so it can start at once. Otherwise the screen has to be drawn first.
+        if (known != null) show(known) else main.postDelayed({ if (pane == null) begin() }, (asked + GAP - opened).coerceAtLeast(150))
+    }
+    /** When this screen came on because of folding. */
+    private var opened = 0L; private var tries = 0
+
+    private fun locked() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+    private fun open() = if (HomeActivity.visible) "home" else TaskbarService.instance?.front
+
+    /** How frosted the glass is, from 0 to 1. */
+    private fun amount(angle: Float): Float = if (angle.isNaN()) 0f else if (inner) ((174 - angle) / (174 - 85)).coerceIn(0f, 1f) else ((angle - 8) / (80 - 8)).coerceIn(0f, 1f)
+
+    private fun moving() { if (pane == null && play == 0L) begin() }
+
+    /** Takes a picture and puts the glass over it. */
+    private fun begin() {
+        val h = hinge ?: return
+        val now = SystemClock.uptimeMillis()
+        if (now - asked < GAP) return
+        if (locked()) { Log.d(TAG, "glass waits, locked"); return }
+        // Lying flat or shut, with nothing to show yet.
+        if (play == 0L && amount(h.angle()) <= 0.0f && now - h.moved > 400) return
+        // Nearly done moving to that already.
+        if (play == 0L && h.live && amount(h.angle()) < 0.2f && (if (inner) h.way > 0 else h.way < 0)) return
+        asked = now
+        val of = open(); val side = inner
+        takeScreenshot(Display.DEFAULT_DISPLAY, work, object : TakeScreenshotCallback {
+            override fun onSuccess(r: ScreenshotResult) {
+                val s = runCatching { r.hardwareBuffer.use { b -> Bitmap.wrapHardwareBuffer(b, r.colorSpace)?.let { small(it, of) } } }.onFailure { Log.w(TAG, "glass", it) }.getOrNull()
+                main.post {
+                    Log.d(TAG, "glass picture ${s?.w}x${s?.h} after ${SystemClock.uptimeMillis() - now} ms")
+                    val b = wm.maximumWindowMetrics.bounds
+                    if (s != null && pane == null && side == inner && SystemClock.uptimeMillis() - opened < 1600 && tries < 3 && stale(s)) { tries++; Log.d(TAG, "glass picture is of the other screen still"); again(); return@post }
+                    if (s != null && hinge != null && side == inner && pane == null && s.w == b.width() && s.h == b.height()) { if (inner) lastInner = s else lastCover = s; show(s) }
+                    else if (pane == null) again()
+                }
+            }
+            // Such as when a banking app is open.
+            override fun onFailure(code: Int) { Log.d(TAG, "glass no picture $code"); if (code != ERROR_TAKE_SCREENSHOT_SECURE_WINDOW) main.post { again() } }
+        })
+    }
+    /**
+     * Right after switching, Android shows what was on the other screen until apps have drawn themselves anew. Told by the other
+     * screen's picture showing in this one, or by a black strip where it doesn't reach. A mistake only means a later start.
+     */
+    private fun stale(s: Shot): Boolean {
+        val n = s.mid; val w = n.width; val h = n.height
+        fun light(p: Int) = (Color.red(p) + Color.green(p) + Color.blue(p)) / 3
+        var strip = 0
+        for (y in h / 10 until h step 3) for (x in w * 9 / 10 until w step 2) strip = maxOf(strip, light(n.getPixel(x, y)))
+        if (strip <= 2) return true
+        val o = (if (inner) lastCover else lastInner)?.mid ?: return false
+        val across = minOf(w, o.width); val down = minOf(h, o.height)
+        // Only what stands out counts, or any two dark pictures would be alike.
+        var sum = 0L; var all = 0
+        for (y in 0 until down step 3) for (x in 0 until across step 3) { sum += light(o.getPixel(x, y)); all++ }
+        val mean = (sum / all.coerceAtLeast(1)).toInt()
+        fun same(dx: Int): Boolean {
+            var hit = 0; var seen = 0
+            for (y in h / 12 until down step 3) for (x in 0 until across step 3) {
+                if (x + dx !in 0 until w) continue
+                val c = light(o.getPixel(x, y)); if (kotlin.math.abs(c - mean) < 30) continue
+                seen++; if (kotlin.math.abs(c - light(n.getPixel(x + dx, y))) < 22) hit++
+            }
+            return seen > 40 && hit > seen * 0.75f
+        }
+        return same(0) || w > o.width && same((w - o.width) / 2)
+    }
+    /** The screens were just being switched, or Android wants more time between pictures. */
+    private fun again() { main.postDelayed({ val h = hinge; if (h != null && pane == null && SystemClock.uptimeMillis() - h.moved < 1200) begin() }, (asked + GAP - SystemClock.uptimeMillis()).coerceAtLeast(60)) }
+
+    /** Null when there is nothing to see, as with apps that don't allow pictures. */
+    private fun small(b: Bitmap, of: String?): Shot? {
+        val all = b.copy(Bitmap.Config.ARGB_8888, false)
+        fun less(from: Bitmap, by: Int) = Bitmap.createScaledBitmap(from, (from.width / by).coerceAtLeast(1), (from.height / by).coerceAtLeast(1), true)
+        // Halving each time keeps small bright things from flickering.
+        val mid = less(less(less(all, 2), 2), 2); val tiny = less(less(mid, 2), 2)
+        var light = 0
+        for (y in 0 until tiny.height) for (x in 0 until tiny.width) { val p = tiny.getPixel(x, y); if (Color.red(p) + Color.green(p) + Color.blue(p) > 12) light++ }
+        if (light == 0) return null
+        // Drawn from the graphics chip's own copy.
+        return Shot(all.copy(Bitmap.Config.HARDWARE, false) ?: all, mid, tiny, b.width, b.height, of)
+    }
+
+    @SuppressLint("RtlHardcoded")
+    private fun show(s: Shot) {
+        clear()
+        val v = runCatching { Pane(ctx, s) }.onFailure { Log.w(TAG, "glass", it) }.getOrNull() ?: return
+        val lp = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_NOT_TOUCHABLE or LayoutParams.FLAG_LAYOUT_IN_SCREEN or LayoutParams.FLAG_LAYOUT_NO_LIMITS or LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            PixelFormat.TRANSLUCENT).apply {
+            title = "FoldDock glass"; layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS; fitInsetsTypes = 0; windowAnimations = 0
+        }
+        runCatching { wm.addView(v, lp); pane = v }.onFailure { Log.w(TAG, "glass", it) }
+    }
+    private fun clear() { pane?.let { runCatching { wm.removeViewImmediate(it) } }; pane = null }
+
+    /** When the example started, or 0. */
+    private var play = 0L
+    /** Folds and unfolds on screen only, to see what it looks like. */
+    fun play() {
+        if (play > 0 || hinge == null) return
+        play = SystemClock.uptimeMillis(); asked = 0; begin()
+        main.postDelayed({ if (pane == null) play = 0 }, 1500)
+    }
+    private fun angle(): Float {
+        if (play == 0L) return hinge?.angle() ?: Float.NaN
+        val t = (SystemClock.uptimeMillis() - (pane?.born ?: play)) / 3200f
+        val out = (1 - kotlin.math.cos(t.coerceIn(0f, 1f) * 2 * Math.PI.toFloat())) / 2
+        if (t >= 1f) { play = 0; hinge?.let { it.jump(it.angle()) }; return if (inner) 180f else 0f }
+        return if (inner) 180 - 92 * out else 82 * out
+    }
+
+    /** The glass itself, over everything and out of the way of touches. */
+    private inner class Pane(c: Context, val s: Shot) : View(c), Choreographer.FrameCallback {
+        val w = s.w; val h = s.h
+        val born = SystemClock.uptimeMillis()
+        private val look = RuntimeShader(FoldGlass.LOOK)
+        private val paint = Paint().apply { shader = look }
+        /** What the open screen showed last, to look through to from the cover. */
+        private val beyond = if (inner) null else lastInner?.takeIf { it.of != null && it.of == s.of }
+        private var now = 0f; private var part = 0f; private var seen = 1f; private var rest = 0L
+
+        init {
+            fun put(name: String, b: Bitmap, scale: Float, x: Float) = look.setInputShader(name, BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
+                filterMode = BitmapShader.FILTER_MODE_LINEAR; setLocalMatrix(Matrix().apply { setScale(scale, scale); postTranslate(x, 0f) }) })
+            listOf(s.all, s.mid, s.small).forEachIndexed { n, b -> put("a$n", b, w / b.width.toFloat(), 0f) }
+            // As tall as the cover, with its middle at the hinge: the part of it that lies behind.
+            (beyond ?: s).let { o -> listOf(o.all, o.mid, o.small).forEachIndexed { n, b ->
+                if (o === s) put("b$n", b, w / b.width.toFloat(), 0f) else (h / b.height.toFloat()).let { k -> put("b$n", b, k, -b.width * k / 2) } } }
+            val p = Prefs.of(c); val half = p.getString("glass_half", "left")
+            look.setFloatUniform("size", w.toFloat(), h.toFloat())
+            // The cover turns about its left edge, where the hinge is. A phone held sideways folds across instead, and is left alone.
+            look.setFloatUniform("hinge", if (inner) w / 2f else 0f)
+            look.setFloatUniform("reach", if (inner) w / 2f else w.toFloat())
+            look.setFloatUniform("eye", w / 2f)
+            look.setFloatUniform("moves", if (!inner || half == "both") 0f else if (half == "right") 1f else -1f)
+            look.setFloatUniform("blur", w * (if (inner) 0.05f else 0.075f) * p.getInt("glass_blur", 100) / 100f)
+            look.setFloatUniform("dim", (0.62f * p.getInt("glass_dim", 100) / 100f).coerceAtMost(0.95f))
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        override fun onAttachedToWindow() { super.onAttachedToWindow(); step(); Choreographer.getInstance().postFrameCallback(this) }
+        override fun onDetachedFromWindow() { Choreographer.getInstance().removeFrameCallback(this); super.onDetachedFromWindow() }
+
+        override fun doFrame(n: Long) {
+            if (pane !== this) return
+            if (step()) Choreographer.getInstance().postFrameCallback(this) else clear()
+        }
+        /** False once there is nothing left to show. */
+        private fun step(): Boolean {
+            val t = SystemClock.uptimeMillis(); val a = amount(angle())
+            // Eases in, unless this screen has only just come on.
+            part = if (born - opened < 60) 1f else ((t - born) / 140f).coerceIn(0f, 1f)
+            now = a * part
+            // Held half open, such as on a table: the glass clears, so the phone can be used.
+            val still = play == 0L && t - (hinge?.moved ?: 0) > 1500 && t - born > 900
+            if (still) { if (rest == 0L) rest = t } else rest = 0
+            seen = if (rest == 0L) (seen + 0.1f).coerceAtMost(1f) else (1 - (t - rest) / 350f).coerceIn(0f, 1f)
+            invalidate()
+            return seen > 0f && (a > 0.004f || t - born < 300 || play > 0)
+        }
+
+        override fun onDraw(cv: Canvas) {
+            look.setFloatUniform("amount", now)
+            look.setFloatUniform("tilt", now * 0.95f)
+            look.setFloatUniform("through", if (beyond == null) 0f else ((now - 0.12f) / 0.6f).coerceIn(0f, 1f).let { it * it * (3 - 2 * it) })
+            // What is underneath may have changed since, so the last bit of the way is a fade.
+            paint.alpha = (255 * seen * (now / 0.1f).coerceIn(0f, 1f)).toInt()
+            cv.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
+        }
+    }
+
+    /** What it knows about the hinge, for the settings. */
+    val following get() = hinge?.live == true
+
+    companion object {
+        private const val TAG = "FoldDock"
+        /** Android refuses a second picture within a third of a second. */
+        private const val GAP = 345L
+        var instance: GlassService? = null; private set
+    }
+}

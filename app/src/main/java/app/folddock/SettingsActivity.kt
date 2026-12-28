@@ -72,6 +72,7 @@ class SettingsActivity : Activity() {
         Page("dots", "Notifications", "Dots on app icons", R.drawable.set_bell, ::dotsPage),
         Page("privacy", "Privacy and data", "Hidden apps, and what FoldDock can see", R.drawable.set_lock, ::privacyPage),
         Page("backup", "Backup", "Save or bring back your settings, layouts and sections", R.drawable.set_backup, ::backupPage),
+        Page("lab", "Experimental", "Folding glass, and other things that may not work", R.drawable.set_lab, ::labPage),
         Page("setup", "Setup", "Default home app and permissions", R.drawable.set_info, ::setupPage),
         Page("updates", "Updates", "Get new versions of FoldDock", R.drawable.act_update, ::updatesPage),
     )
@@ -194,8 +195,8 @@ class SettingsActivity : Activity() {
                 if (!isHome() && !bar) homeStep()
                 if (!taskbarOn()) taskbarStep()
             }
-            val groups = if (bar) listOf("only barapps taskbar", "icons theme", "drawer sections", "dots privacy backup setup updates")
-                else listOf("home manager icons theme", "drawer sections", "taskbar barapps only", "gestures search dots", "privacy backup setup updates")
+            val groups = if (bar) listOf("only barapps taskbar", "icons theme", "drawer sections", "dots privacy backup lab setup updates")
+                else listOf("home manager icons theme", "drawer sections", "taskbar barapps only", "gestures search dots", "privacy backup lab setup updates")
             groups.forEach { g -> newCard(); g.split(' ').forEach { id -> pages.first { it.id == id }.let { p -> link(p.name, p.sub, p.icon) { open(p.id) } } } }
         } else {
             val found = index.filter { q.lowercase() in "${it.title} ${it.sub.orEmpty()} ${it.page.name}".lowercase() }
@@ -607,6 +608,42 @@ class SettingsActivity : Activity() {
         }
     }
 
+    private fun labPage() {
+        head("Folding glass")
+        toggle("Folding glass", FoldGlass.KEY, false, "The screen turns to frosted glass while you open or close the phone. An experiment, which may not work well on every phone") {
+            FoldGlass.sync(this)
+            // It stays with Android as long as it is switched on there, so stop it from here as well.
+            if (!FoldGlass.wanted(this)) GlassService.instance?.disableSelf()
+            box.postDelayed({ if (at == "lab") fill() }, 400)
+        }
+        if (!FoldGlass.wanted(this)) {
+            row("What it needs", "Its own accessibility switch, apart from the taskbar's, as it has to take a picture of the screen each time you fold. The picture stays in memory for that moment, and is never saved or sent", null)
+            return
+        }
+        val on = GlassService.instance != null
+        step("Allow it to see the screen", "Turn on FoldDock folding glass under Accessibility. On Samsung phones it's under Installed apps. The picture it takes stays in memory, and is never saved or sent", on) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+        val live = Hinge.allowed(this)
+        step("Follow the hinge", if (live) "Shizuku reads the hinge's exact angle. It has to be started again after the phone restarts"
+            else "Optional, but much smoother. Samsung only tells apps when the phone is shut, half open or flat. Shizuku can read the angles in between from the system log. Without it, the glass plays as a short animation", live) {
+            ShizukuHelp.grant(this, emptyList(), "FoldDock can use Shizuku for the hinge") { Prefs.of(this).edit().putBoolean("glass_live", true).apply(); fill() }
+        }
+        if (on) row("See an example", "Plays it on the screen you're using, without folding", text("Play", 15f, pal.accent)).setOnClickListener { GlassService.instance?.play() }
+        head("Look")
+        choice("Which half moves", "glass_half", "left", linkedMapOf("left" to "The left one", "right" to "The right one", "both" to "Both"))
+        slider("Blur", "glass_blur", 100, 20, 200, 10)
+        slider("Darkness", "glass_dim", 100, 0, 150, 10)
+        if (live) {
+            head("If it doesn't follow your hand")
+            row("Copy hinge details", "Open and close the phone once, then tap this. It copies what the system log says about the hinge, to help fix it", null).setOnClickListener {
+                Hinge.details(this) { s ->
+                    if (s != null) getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Hinge",
+                        "${android.os.Build.MODEL}, ${android.os.Build.DISPLAY}, following=${GlassService.instance?.following}\n" + s.ifBlank { "Nothing about the hinge in the log" }))
+                    Toast.makeText(this, if (s != null) "Copied" else "Shizuku didn't answer", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
     private fun gesturesPage() {
         head("Home screen")
         gesture("Swipe down", "g_down", "notifications")
@@ -900,7 +937,7 @@ class SettingsActivity : Activity() {
             unlock { Prefs.of(this).edit().putBoolean("hidden_lock", !sw.isChecked).apply(); fill() }
         }
         head("Your data")
-        row("Nothing leaves your phone", "The internet is only used to look for updates on GitHub. The taskbar sees which app is open, not what's in it", null)
+        row("Nothing leaves your phone", "The internet is only used to look for updates on GitHub. The taskbar sees which app is open, not what's in it. Only the experimental folding glass takes pictures of the screen, if you turn it on, and it keeps none", null)
         link("What the app search finds", "Contacts are left out unless you turn them on", R.drawable.set_search) { open("search") }
     }
 

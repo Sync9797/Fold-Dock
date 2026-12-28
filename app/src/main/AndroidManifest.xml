@@ -107,6 +107,16 @@
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
             <meta-data android:name="android.accessibilityservice" android:resource="@xml/taskbar_service" />
         </service>
+        <!-- Experimental, and hidden from Android's list until switched on in FoldDock's settings. -->
+        <service
+            android:name=".GlassService"
+            android:enabled="false"
+            android:exported="true"
+            android:label="FoldDock folding glass"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/glass_service" />
+        </service>
         <service
             android:name=".DotsService"
             android:exported="true"

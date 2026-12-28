@@ -144,7 +144,7 @@ class HomeActivity : Activity() {
         span = Prefs.span(this)
         host = Widgets.host(this)
         build()
-        Apps.start(this)
+        Apps.start(this); FoldGlass.sync(this)
         Apps.observe(onApps)
         appsChanged()
         pager.scrollToPosition(layout.home / span)

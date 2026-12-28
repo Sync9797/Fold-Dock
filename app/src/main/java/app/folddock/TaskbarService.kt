@@ -56,7 +56,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
     private var panel: View? = null
     private var homes: Set<String> = emptySet()
     private var current: String? = null
-    private var front: String? = null
+    var front: String? = null; private set
     /** Packages, and splits as the key of their pair. The last used comes first. */
     private val recent = ArrayDeque<String>()
     private val onApps: () -> Unit = { if (bar != null && !Apps.dotsOnly) { hideBar(); showBar() } }
