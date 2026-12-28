@@ -623,8 +623,9 @@ class SettingsActivity : Activity() {
         val on = GlassService.instance != null
         step("Allow it to see the screen", "Turn on FoldDock folding glass under Accessibility. On Samsung phones it's under Installed apps. The picture it takes stays in memory, and is never saved or sent", on) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         val live = Hinge.allowed(this)
-        step("Follow the hinge", if (live) "Shizuku reads the hinge's exact angle. It has to be started again after the phone restarts"
-            else "Optional, but much smoother. Samsung only tells apps when the phone is shut, half open or flat. Shizuku can read the angles in between from the system log. Without it, the glass plays as a short animation", live) {
+        step("Follow the hinge", if (live) (if (GlassService.instance?.following == true) "Works: your phone gives the exact angle through Shizuku" else "On, but no exact angle has come in yet. Until then the glass goes by the phone's motion sensor") +
+            ". Shizuku has to be started again after the phone restarts"
+            else "Optional. Samsung only tells apps when the phone is shut, half open or flat. In between, the glass goes by the phone's motion sensor. Shizuku may be able to read the exact angle from the system log or Android's list of sensor readings", live) {
             ShizukuHelp.grant(this, emptyList(), "FoldDock can use Shizuku for the hinge") { Prefs.of(this).edit().putBoolean("glass_live", true).apply(); fill() }
         }
         if (on) row("See an example", "Plays it on the screen you're using, without folding", text("Play", 15f, pal.accent)).setOnClickListener { GlassService.instance?.play() }
@@ -632,14 +633,15 @@ class SettingsActivity : Activity() {
         choice("Which half moves", "glass_half", "left", linkedMapOf("left" to "The left one", "right" to "The right one", "both" to "Both"))
         slider("Blur", "glass_blur", 100, 20, 200, 10)
         slider("Darkness", "glass_dim", 100, 0, 150, 10)
-        if (live) {
+        if (on) {
             head("If it doesn't follow your hand")
-            row("Copy hinge details", "Open and close the phone once, then tap this. It copies what the system log says about the hinge, to help fix it", null).setOnClickListener {
-                Hinge.details(this) { s ->
-                    if (s != null) getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Hinge",
-                        "${android.os.Build.MODEL}, ${android.os.Build.DISPLAY}, following=${GlassService.instance?.following}\n" + s.ifBlank { "Nothing about the hinge in the log" }))
-                    Toast.makeText(this, if (s != null) "Copied" else "Shizuku didn't answer", Toast.LENGTH_SHORT).show()
+            row("Copy hinge details", "Open and close the phone once, then tap this. It copies what your phone says about its hinge, to help fix it", null).setOnClickListener {
+                val copy = { s: String? ->
+                    getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("Hinge",
+                        "${android.os.Build.MODEL}, ${android.os.Build.DISPLAY}, Android ${android.os.Build.VERSION.RELEASE}\n${GlassService.instance?.story()}\n-- log\n" + (s ?: "No Shizuku")))
+                    Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
                 }
+                if (live) Hinge.details(this, copy) else copy(null)
             }
         }
     }

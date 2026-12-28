@@ -34,6 +34,7 @@ import android.view.WindowManager
 import android.view.WindowManager.LayoutParams
 import android.view.accessibility.AccessibilityEvent
 import java.util.concurrent.Executors
+import kotlin.math.abs
 
 /**
  * An experiment: the screen turns to frosted glass while the phone is opened or closed, as if its picture stayed where it was
@@ -227,8 +228,8 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
             var hit = 0; var seen = 0
             for (y in h / 12 until down step 3) for (x in 0 until across step 3) {
                 if (x + dx !in 0 until w) continue
-                val c = light(o.getPixel(x, y)); if (kotlin.math.abs(c - mean) < 30) continue
-                seen++; if (kotlin.math.abs(c - light(n.getPixel(x + dx, y))) < 22) hit++
+                val c = light(o.getPixel(x, y)); if (abs(c - mean) < 30) continue
+                seen++; if (abs(c - light(n.getPixel(x + dx, y))) < 22) hit++
             }
             return seen > 40 && hit > seen * 0.75f
         }
@@ -255,7 +256,7 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         clear()
         val v = runCatching { Pane(ctx, s) }.onFailure { Log.w(TAG, "glass", it) }.getOrNull() ?: return
         val lp = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-            LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_NOT_TOUCHABLE or LayoutParams.FLAG_LAYOUT_IN_SCREEN or LayoutParams.FLAG_LAYOUT_NO_LIMITS or LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_NOT_TOUCHABLE or LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or LayoutParams.FLAG_LAYOUT_IN_SCREEN or LayoutParams.FLAG_LAYOUT_NO_LIMITS or LayoutParams.FLAG_HARDWARE_ACCELERATED,
             PixelFormat.TRANSLUCENT).apply {
             title = "FoldDock glass"; layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS; fitInsetsTypes = 0; windowAnimations = 0
         }
@@ -287,7 +288,7 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         private val paint = Paint().apply { shader = look }
         /** What the open screen showed last, to look through to from the cover. */
         private val beyond = if (inner) null else lastInner?.takeIf { it.of != null && it.of == s.of }
-        private var now = 0f; private var part = 0f; private var seen = 1f; private var rest = 0L
+        private var now = 0f; private var part = 0f; private var seen = 1f; private var rest = 0L; private var touched = false; private var drew = -1f
 
         init {
             fun put(name: String, b: Bitmap, scale: Float, x: Float) = look.setInputShader(name, BitmapShader(b, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP).apply {
@@ -320,12 +321,20 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
             // Eases in, unless this screen has only just come on.
             part = if (born - opened < 60) 1f else ((t - born) / 140f).coerceIn(0f, 1f)
             now = a * part
-            // Held half open, such as on a table: the glass clears, so the phone can be used.
-            val still = play == 0L && t - (hinge?.moved ?: 0) > 1500 && t - born > 900
+            // Held half open it stays, until the phone is used that way: touched, or left like that for a while.
+            val held = t - maxOf(hinge?.moved ?: 0, born)
+            val still = play == 0L && (touched || held > 20_000)
             if (still) { if (rest == 0L) rest = t } else rest = 0
             seen = if (rest == 0L) (seen + 0.1f).coerceAtMost(1f) else (1 - (t - rest) / 350f).coerceIn(0f, 1f)
-            invalidate()
+            if (abs(now - drew) > 0.0008f || rest > 0 || seen < 1f) { drew = now; invalidate() }
             return seen > 0f && (a > 0.004f || t - born < 300 || play > 0)
+        }
+
+        /** Only tells that something underneath was touched. A thumb that moves while folding doesn't count. */
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
+            if (e.action == android.view.MotionEvent.ACTION_OUTSIDE && SystemClock.uptimeMillis() - maxOf(hinge?.moved ?: 0, born) > 700) touched = true
+            return false
         }
 
         override fun onDraw(cv: Canvas) {
@@ -340,6 +349,7 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
 
     /** What it knows about the hinge, for the settings. */
     val following get() = hinge?.live == true
+    fun story() = hinge?.story().orEmpty()
 
     companion object {
         private const val TAG = "FoldDock"

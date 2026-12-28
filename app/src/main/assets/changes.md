@@ -1,3 +1,9 @@
+## 0.30
+- Folding glass: it stays while you hold the phone half open, instead of clearing by itself. Touch the screen to clear it
+- Folding glass: it keeps moving as you close or open the phone further. Between the few positions that Samsung tells apps, it now goes by the phone's motion sensor, without Shizuku
+- With Shizuku, FoldDock looks for the exact angle in a second place. Settings, Experimental says whether your phone gives it
+- Copy hinge details tells more, and works without Shizuku
+
 ## 0.29
 - New under Settings: Experimental, for ideas that may not work well on every phone. Everything there is off until you turn it on
 - Folding glass, the first experiment: the screen turns to frosted glass while you open or close the phone, as if you look through it at a picture that stays in place. It has its own accessibility switch, as it takes a picture of the screen when you fold. The picture stays in memory, and is never saved or sent

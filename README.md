@@ -58,7 +58,7 @@ pop-up window (drop in the middle).
 | `Resize.kt` | The sliders shown under the home screen while it is resized |
 | `Glass.kt` | Samsung's own blur, where the phone has it |
 | `FoldGlass.kt` | Experiment: the screen as frosted glass while folding, in a service of its own |
-| `Hinge.kt` | How far the phone is open, from the public sensor and, through Shizuku, the system log |
+| `Hinge.kt` | How far the phone is open, from the public sensor, the gyroscope and, through Shizuku, the system log and the list of sensor readings |
 | `Pairs.kt` | App pairs, two to four apps behind one icon, and Samsung's three-way split |
 | `ShizukuHelp.kt` | Asks Shizuku for the permissions that split and the repair need |
 | `Repair.kt` | Turns the taskbar's switch off and on again when Android has stopped it |
@@ -83,7 +83,7 @@ pop-up window (drop in the middle).
 - Google only lets system launchers place Discover inside a home page, so it opens as its own screen.
 - Samsung doesn't document how to open AI Select either. FoldDock looks through Samsung Capture's shortcuts, services and screens for it, and the Taskbar settings let you pick one.
 - Samsung doesn't document how to open Finder. Since One UI 6 it is a search screen inside One UI Home, so that is tried first. If it fails, pick a screen under Search and Google, or use Copy Finder details there.
-- The folding glass can only follow the hinge closely if Samsung's sensor driver writes the angles to the system log, which isn't documented and may differ per phone. Otherwise the glass plays as a short animation. It stays away on the lock screen and over apps that don't allow screenshots.
+- Samsung only tells apps when the phone is shut, half open or flat. In between, the folding glass goes by the gyroscope, which is an estimate and can't tell folding from turning the whole phone. Shizuku can give the exact angle if the phone's system log or list of sensor readings has it, which isn't documented and may differ per phone. It stays away on the lock screen and over apps that don't allow screenshots.
 - The drawer blur uses Android's window blur, which some phones turn off, for example in power saving.
 
 ## Credits and licences
