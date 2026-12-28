@@ -1,3 +1,9 @@
+## 0.34
+- Dynamic Glass on the cover screen now starts while you open the phone from shut, not only while you close it. It goes by the motion sensor, and by the compass if your phone's magnets show up there, which it learns over your first few folds
+- Dynamic Glass also works on the lock screen
+- Desk clock, Open by itself: FoldDock now tells putting the phone down half open from just opening it. The clock opens once the phone lies still. In your hand it stays away, unless you hold the phone half open for 8 seconds without using it
+- With Open by itself on, Dynamic Glass is back on the cover screen while the phone moves, and clears when it stops
+
 ## 0.33
 - Desk clock: six styles. Simple, Flip like the old HTC phones, Dark flip, Material with hours and minutes on turning shapes, Cookie with hands, and One UI. Swipe sideways on the clock to change it, or pick one on its page in the settings
 

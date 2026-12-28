@@ -663,7 +663,7 @@ class SettingsActivity : Activity() {
             }.onFailure { say("Edit your quick settings and drag Desk clock in") }
         }
         if (getSystemService(android.hardware.SensorManager::class.java).getDefaultSensor(android.hardware.Sensor.TYPE_HINGE_ANGLE) != null)
-            toggle("Open by itself", DeskStand.KEY, false, "Leave the phone half open for about 3 seconds, on the home or lock screen: like a laptop, as a tent, or lying down with one half raised. It closes when you open it flat or shut it. Dynamic Glass then stays off the cover screen") { fill() }
+            toggle("Open by itself", DeskStand.KEY, false, "Put the phone down half open, on the home or lock screen: like a laptop, as a tent, or lying down with one half raised. The clock opens once the phone lies still. While it is in your hand, FoldDock takes it that you are just opening it, unless you hold it half open for 8 seconds without using it. It closes when you open it flat or shut it. On the cover screen, Dynamic Glass then clears as soon as the phone is still") { fill() }
         if (Prefs.of(this).getBoolean(DeskStand.KEY, false)) row("What it last saw", DeskStand.story().ifEmpty { "Nothing yet. Fold the phone half open, then look here again" }, null)
         head("Style")
         row("Clock style", "Tap one here, or swipe sideways on the clock itself", null)

@@ -370,20 +370,33 @@ class DeskStand(private val c: Context) : SensorEventListener {
 
     override fun onAccuracyChanged(s: Sensor?, n: Int) {}
     override fun onSensorChanged(e: SensorEvent) {
-        if (e.sensor.type == Sensor.TYPE_GYROSCOPE) { if (e.values.any { abs(it) > 0.35f }) moved = SystemClock.uptimeMillis(); return }
+        if (e.sensor.type == Sensor.TYPE_GYROSCOPE) { feel(e.values); return }
         val v = e.values[0]; val now = v in 40f..140f
-        if (v != last) { last = v; say("hinge ${v.toInt()}°") }
+        if (v != last) { last = v; moved = SystemClock.uptimeMillis(); say("hinge ${v.toInt()}°") }
         if (!now) done = false
         if (now == half) return
         half = now; main.removeCallbacks(check)
         val gyro = sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
         if (!now) { gyro?.let { sensors.unregisterListener(this, it) }; free(); return }
-        moved = SystemClock.uptimeMillis()
-        gyro?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL, main) }
+        moved = SystemClock.uptimeMillis(); shook = moved; usual = null; feels = gyro != null
+        gyro?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_UI, main) }
         // With the screen off, the phone would fall asleep before the time is up.
-        if (!lit()) runCatching { awake = c.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FoldDock:clock").apply { acquire(6000) } }
-        main.postDelayed(check, STILL)
+        if (!lit()) runCatching { awake = c.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FoldDock:clock").apply { acquire(HELD + 2000) } }
+        main.postDelayed(check, DOWN)
     }
+    /**
+     * Opening the phone or standing it up as a clock: both pass half open. Put down, it is perfectly still. In a hand it never is,
+     * so then the phone is just being opened, or held like that.
+     */
+    private fun feel(v: FloatArray) {
+        val now = SystemClock.uptimeMillis()
+        // A sensor at rest may be off by a little, always the same.
+        val u = usual ?: v.copyOf(3).also { usual = it }
+        if ((0..2).any { abs(v[it] - u[it]) > 0.05f }) shook = now
+        for (n in 0..2) u[n] += (v[n] - u[n]) * 0.1f
+        if (v.any { abs(it) > 0.35f }) moved = now
+    }
+    private var usual: FloatArray? = null; private var shook = 0L; private var feels = false
     private fun lit() = c.getSystemService(PowerManager::class.java).isInteractive
     /** Null where it may open, or else why not. Never over an app, which may well be read half open. */
     private fun busy(): String? = when {
@@ -395,14 +408,19 @@ class DeskStand(private val c: Context) : SensorEventListener {
     private val check: Runnable = object : Runnable {
         override fun run() {
             if (!on || !half || done) return
-            val left = moved + STILL - SystemClock.uptimeMillis()
-            if (left > 0) { main.postDelayed(this, left); return }
+            val now = SystemClock.uptimeMillis()
+            val down = feels && now - maxOf(moved, shook) >= DOWN
+            if (!down && now - moved < if (feels) HELD else STILL) {
+                if (feels && now - moved > STILL) say("in a hand, waits")
+                main.postDelayed(this, 200); return
+            }
             val no = busy()
             // Going home later on will do as well.
             if (no != null) { say("waits, $no"); if (lit()) main.postDelayed(this, 1500); return }
             done = true
-            say("opens" + if (lit()) "" else ", screen was off")
+            say((if (down) "put down, opens" else "held still, opens") + if (lit()) "" else ", screen was off")
             DeskActivity.show(c, true); free()
+            sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let { sensors.unregisterListener(this@DeskStand, it) }
         }
     }
 
@@ -416,10 +434,11 @@ class DeskStand(private val c: Context) : SensorEventListener {
 
     companion object {
         const val KEY = "desk_stand"
-        private const val STILL = 2500L
+        /** How long it has to stand: put down, held in a hand without using it, and where there is no way to tell. */
+        private const val DOWN = 1500L; private const val HELD = 8000L; private const val STILL = 2500L
         /** It has opened for this time of standing. Closed by hand, it stays closed until the phone moves again. */
         private var done = false
-        /** When it was last moved about or touched. A hand that holds it steady will do, as it is never quite still. */
+        /** When it was last moved about or touched. */
         private var moved = 0L
         private val story = ArrayDeque<String>()
         fun story() = story.joinToString("\n")

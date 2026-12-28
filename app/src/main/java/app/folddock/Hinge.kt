@@ -25,6 +25,8 @@ import kotlin.math.sign
  * - Some of its phones write a line to the system log each time a hinge sensor has moved ten degrees or so. Shizuku can read it.
  * - Android's list of recent sensor readings may have the exact angle as well. Shizuku can read that too.
  * - The gyroscope tells how the half it is in turns. Between two stops, that is mostly the phone being folded.
+ * Opening it from shut is said by nobody until it is half open. The gyroscope shows it if its half is the one that moves, and
+ * the compass if the magnets that hold the halves together are near enough, which is learned from each time it opens ([Parting]).
  */
 class Hinge(private val c: Context, private val onMove: () -> Unit) : SensorEventListener {
     private class Track { var angle = Float.NaN; var at = 0L }
@@ -54,13 +56,26 @@ class Hinge(private val c: Context, private val onMove: () -> Unit) : SensorEven
         listen()
     }
     fun stop() { sensors.unregisterListener(this); unlisten() }
+    /** The compass only matters while shut. */
+    private fun compass(on: Boolean) {
+        val s = sensors.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED) ?: return
+        if (on == compassOn) return
+        compassOn = on; parting.forget()
+        if (on) sensors.registerListener(this, s, SensorManager.SENSOR_DELAY_GAME, main) else sensors.unregisterListener(this, s)
+    }
+    private var compassOn = false
+    private val parting = Parting(c)
 
     // ---- The gyroscope, for between two stops ----
 
     /** Where it probably is, or NaN at an end. */
     private var guess = Float.NaN; private var told = 0f
     /** Degrees of folding for each degree this half turns, and which way is opening. 0 if not known. */
-    private var turn = 0f
+    private var turn = Prefs.of(c).getFloat("hinge_turn", 0f)
+    /** On its way from shut, with half open not said yet. */
+    private var opening = false; private var openedAt = 0L
+    /** Degrees turned any other way than folding does, since it was last still. */
+    private var other = 0f
     /** Degrees turned since the phone was last still. */
     private var turned = 0f; private var quiet = 0L; private var spun = 0L
     private var stopped = 0L; private var looked = 0L
@@ -72,28 +87,57 @@ class Hinge(private val c: Context, private val onMove: () -> Unit) : SensorEven
         // The hinge runs from top to bottom.
         val w = e.values[1]; val now = SystemClock.uptimeMillis()
         if (dt <= 0f || dt > 0.2f) return
-        if (abs(w) > 0.12f) quiet = now else if (now - quiet > 350) turned = 0f
+        if (abs(w) > 0.12f) quiet = now else if (now - quiet > 350) { turned = 0f; other = 0f }
+        other += Math.toDegrees((kotlin.math.hypot(e.values[0], e.values[2]) * dt).toDouble()).toFloat()
+        // Shut as far as anyone says. Without the compass, turning the hinge's way and no other has to do.
+        if (last == 0f && !live) {
+            val by = turned * sign(turn)
+            if (turn != 0f && !parting.sure && by > 10f + 4 * wrong && by > other * 1.5f && (opening || abs(w) > 0.7f)) part(8f + by * abs(turn).coerceAtMost(1.3f), now, "gyroscope")
+            else if (opening && now - openedAt > 600) shutAfterAll()
+        }
         if (abs(w) < 0.04f) return
         val d = Math.toDegrees((w * dt).toDouble()).toFloat()
         turned += d
-        if (live) { if (tracks[2].at == 0L) return } else if (!guess.isNaN() && turn != 0f) {
+        if (live) { if (tracks[2].at == 0L) return } else if (!opening && !guess.isNaN() && turn != 0f) {
             guess = (guess + d * turn).coerceIn(28f, 166f)
-            if (abs(guess - told) > 1.5f) { told = guess; at = now }
+            if (abs(guess - told) > 1.5f) { told = guess; at = now; onMove() }
         }
         // Being folded, perhaps. Not needed where the log has it.
         if (abs(w) > 0.35f && tracks[0].at == 0L && tracks[1].at == 0L && now - looked > 300) look(now)
     }
 
+    /** It is being opened from shut, and is probably at [angle]. */
+    private fun part(angle: Float, now: Long, by: String) {
+        if (!opening) { note("opening by $by"); told = 0f }
+        opening = true; openedAt = now
+        guess = angle.coerceIn(0f, 62f)
+        if (abs(guess - told) > 1.5f) { told = guess; at = now; onMove() }
+    }
+    /** Nothing came of it. The whole phone was turned, or it was let go again. */
+    private fun shutAfterAll() { note("not opened"); opening = false
+        if (!parting.sure) doubt(1)
+        guess = Float.NaN; at = SystemClock.uptimeMillis() }
+
+    /** Goes up each time the gyroscope took turning the phone for opening it, so that it takes more to believe it. */
+    private var wrong = Prefs.of(c).getInt("hinge_wrong", 0)
+    private fun doubt(by: Int) { wrong = (wrong + by).coerceIn(0, 6); Prefs.of(c).edit().putInt("hinge_wrong", wrong).apply() }
+
     /** A stop was reached: 0, 90 or 180. */
     private fun stop(v: Float, from: Float) {
         val now = SystemClock.uptimeMillis()
         stopped = now
-        note("stop $v after $turned")
+        note("stop $v after $turned" + if (opening) ", seen coming" else "")
+        if (from == 0f && v == 90f) parting.opened()?.let { note(it) }
+        if (opening && v == 90f && !parting.sure) doubt(-2)
+        opening = false; compass(v == 0f)
+        // Woken by being opened, so the rest of the way is still to come.
+        if (v == 90f && from.isNaN() && turn != 0f) { guess = 90f; told = 90f; return }
         if (v != 90f || from.isNaN()) guess = Float.NaN else {
             val closing = from > 90f
             // Half open is said well before and after 90. How far this half has turned by then tells which way is which, and
             // whether one half moved or both.
             if (abs(turned) > 8f) turn = (if (closing) -1 else 1) * sign(turned) * (50f / abs(turned)).coerceIn(1f, 2.2f)
+            Prefs.of(c).edit().putFloat("hinge_turn", turn).apply()
             guess = if (turn == 0f) 90f else if (closing) 130f else 60f
             told = guess
         }
@@ -111,11 +155,18 @@ class Hinge(private val c: Context, private val onMove: () -> Unit) : SensorEven
     /** What happened lately, to find out why it doesn't work on some phone. */
     private val story = ArrayDeque<String>()
     private fun note(s: String) { if (story.size > 40) story.removeFirst(); story += "${SystemClock.uptimeMillis() / 100 / 10f} $s"; Log.d("FoldDock", "hinge $s") }
-    fun story() = "live=$live stops=$stops fine=${fine > 0} log=${tracks[0].at > 0 || tracks[1].at > 0} list=${tracks[2].at > 0} unlisted=$unlisted reader=${reader != null} turn=$turn guess=$guess\n" + story.joinToString("\n")
+    fun story() = "live=$live stops=$stops fine=${fine > 0} log=${tracks[0].at > 0 || tracks[1].at > 0} list=${tracks[2].at > 0} unlisted=$unlisted reader=${reader != null} turn=$turn guess=$guess wrong=$wrong $parting\n" + story.joinToString("\n")
 
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     override fun onSensorChanged(e: SensorEvent) {
         if (e.sensor.type == Sensor.TYPE_GYROSCOPE) { spin(e); return }
+        if (e.sensor.type == Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED) {
+            val far = parting.read(e.values, e.timestamp / 1_000_000)
+            if (last != 0f || live) return
+            val now = SystemClock.uptimeMillis()
+            if (far > 0f) part(8f + 50f * far, now, "compass") else if (opening && parting.sure && now - openedAt > 400) shutAfterAll()
+            return
+        }
         val v = e.values[0]
         if (v < 0 || v > 360) return
         if (listOf(0f, 90f, 180f).none { abs(it - v) < 0.5f }) stops = false
@@ -219,6 +270,69 @@ class Hinge(private val c: Context, private val onMove: () -> Unit) : SensorEven
             main.postDelayed({ end(null) }, 8000)
         }
     }
+}
+
+/**
+ * Notices the halves of the phone coming apart, by their magnets. How much the compass changes then, if at all, differs per phone.
+ * So it compares just before with half open each time the phone is opened, and is only used once that has been about the same a
+ * few times, and is clearly more than what turning the whole phone does.
+ */
+class Parting(c: Context) {
+    private val prefs = Prefs.of(c)
+    /** The last few times, in microtesla. */
+    private val times = prefs.getString("hinge_parts", "")!!.split(' ').mapNotNull { it.toFloatOrNull() }.toMutableList()
+    private class Reading(val t: Long, val x: Float, val y: Float, val z: Float)
+    private val lately = ArrayDeque<Reading>()
+    private var bias = FloatArray(3)
+    /** The most that it changed while shut. */
+    private var sway = 0f
+    private var held = Float.NaN
+
+    private val usual get() = times.sorted().let { if (it.isEmpty()) 0f else it[it.size / 2] }
+    private val least get() = maxOf(abs(usual) * 0.3f, sway * 1.5f, 8f)
+    val sure get() = times.size >= 3 && times.all { sign(it) == sign(usual) && abs(it) > abs(usual) * 0.5f } && least < abs(usual) * 0.7f
+
+    private fun size(r: Reading): Float { val x = r.x - bias[0]; val y = r.y - bias[1]; val z = r.z - bias[2]; return kotlin.math.sqrt(x * x + y * y + z * z) }
+    /** What it was on average, from [far] to [near] milliseconds before [t]. */
+    private fun mean(t: Long, far: Long, near: Long): Float {
+        var sum = 0f; var n = 0
+        for (r in lately) if (t - r.t in near..far) { sum += size(r); n++ }
+        return if (n < 5) Float.NaN else sum / n
+    }
+
+    fun forget() { lately.clear(); held = Float.NaN; since = 0 }
+    private var since = 0L
+
+    /** How far open it seems, from 0 to 1. */
+    fun read(v: FloatArray, t: Long): Float {
+        // Shut is said a little early, with the magnets still closing in.
+        if (since == 0L) since = t
+        if (t - since < 1000) return 0f
+        // Android corrects this all along, so readings are compared with the same correction.
+        if (v.size >= 6 && held.isNaN()) bias = floatArrayOf(v[3], v[4], v[5])
+        val now = Reading(t, v[0], v[1], v[2]); lately += now
+        while (t - lately.first().t > 4000) lately.removeFirst()
+        // Late, so that an opening isn't taken for swaying.
+        lately.firstOrNull { t - it.t <= 1500 }?.let { r -> val m = mean(r.t, 2200, 500); if (!m.isNaN()) sway = maxOf(sway * 0.9995f, abs(size(r) - m)) }
+        if (!sure) return 0f
+        val from = if (held.isNaN()) mean(t, 2500, 500) else held
+        if (from.isNaN()) return 0f
+        val by = (size(now) - from) * sign(usual)
+        if (by < least * if (held.isNaN()) 1f else 0.6f) { held = Float.NaN; return 0f }
+        held = from
+        return (by / abs(usual)).coerceIn(0.05f, 1f)
+    }
+
+    /** It is half open now. Learns from it, and tells what. */
+    fun opened(): String? {
+        val t = lately.lastOrNull()?.t ?: return null
+        val by = size(lately.last()) - if (held.isNaN()) mean(t, 3000, 1200) else held
+        if (by.isNaN()) return null
+        times += by; while (times.size > 5) times.removeAt(0)
+        prefs.edit().putString("hinge_parts", times.joinToString(" ") { "%.1f".format(java.util.Locale.ROOT, it) }).apply()
+        return "compass changed by $by, $this"
+    }
+    override fun toString() = "compass sure=$sure usual=$usual least=$least times=$times"
 }
 
 /** Started by Shizuku with a computer's access. All it does is pass on what the system log and Android's list of sensor readings say about the hinge. */

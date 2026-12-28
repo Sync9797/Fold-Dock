@@ -160,7 +160,11 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     }
 
     private val screen = object : BroadcastReceiver() {
-        override fun onReceive(c: Context?, i: Intent?) { if (i?.action == Intent.ACTION_SCREEN_OFF) sleep() else wake() }
+        override fun onReceive(c: Context?, i: Intent?) {
+            // Unlocked without a touch, such as by a finger on the side.
+            if (i?.action == Intent.ACTION_USER_PRESENT && pane?.s?.of == LOCK) clear()
+            if (i?.action == Intent.ACTION_SCREEN_OFF) sleep() else wake()
+        }
     }
     private fun wake() {
         if (!getSystemService(PowerManager::class.java).isInteractive) return
@@ -185,7 +189,6 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         clear()
         val h = hinge ?: return
         if (play > 0 || SystemClock.uptimeMillis() - h.moved > 2500) return
-        if (locked()) return
         Log.d(TAG, "glass switched to ${if (inner) "inner" else "cover"} at ${h.angle()}")
         opened = SystemClock.uptimeMillis(); tries = 0
         val known = (if (inner) lastInner else lastCover)?.takeIf { it.of != null && it.of == open() && it.rot == rot }
@@ -198,13 +201,13 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     private var opened = 0L; private var tries = 0
 
     private fun locked() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
-    private fun open() = if (HomeActivity.visible) "home" else TaskbarService.instance?.front
+    private fun open() = if (locked()) LOCK else if (HomeActivity.visible) "home" else TaskbarService.instance?.front
 
     /** How frosted the glass is, from 0 to 1. */
     private fun amount(angle: Float): Float = if (angle.isNaN()) 0f else if (inner) ((174 - angle) / (174 - 85)).coerceIn(0f, 1f) else ((angle - 8) / (80 - 8)).coerceIn(0f, 1f)
 
-    /** The desk clock is there, or the cover screen is where it opens by itself. The glass would be in its way. */
-    private fun clock() = play == 0L && (DeskActivity.open || !inner && Prefs.of(this).getBoolean(DeskStand.KEY, false))
+    /** The desk clock is there. The glass would be in its way. */
+    private fun clock() = play == 0L && DeskActivity.open
 
     private fun moving() { if (pane == null && play == 0L) begin() }
 
@@ -214,7 +217,6 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         if (clock()) return
         val now = SystemClock.uptimeMillis()
         if (now - asked < GAP) return
-        if (locked()) { Log.d(TAG, "glass waits, locked"); return }
         // Lying flat or shut, with nothing to show yet.
         if (play == 0L && amount(h.angle()) <= 0.0f && now - h.moved > 400) return
         // Nearly done moving to that already.
@@ -319,6 +321,8 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         private val paint = Paint().apply { shader = look }
         /** What the open screen showed last, to look through to from the cover. */
         private val beyond = if (inner) null else lastInner?.takeIf { it.of != null && it.of == s.of && it.rot == s.rot }
+        /** The clock may come up on the cover, so there the glass only stays while the phone moves. */
+        private val short = !inner && Prefs.of(c).getBoolean(DeskStand.KEY, false)
         private var now = 0f; private var part = 0f; private var seen = 1f; private var rest = 0L; private var touched = false; private var drew = -1f
 
         init {
@@ -363,7 +367,7 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
             now = a * part
             // Held half open it stays, until the phone is used that way: touched, left like that for a while, or a desk clock, which the glass would cover.
             val held = t - maxOf(hinge?.moved ?: 0, born)
-            val still = play == 0L && (touched || held > 20_000 || DeskActivity.open)
+            val still = play == 0L && (touched || held > 20_000 || DeskActivity.open || short && held > 500)
             if (still) { if (rest == 0L) rest = t } else rest = 0
             seen = if (rest == 0L) (seen + 0.1f).coerceAtMost(1f) else (1 - (t - rest) / 350f).coerceIn(0f, 1f)
             if (abs(now - drew) > 0.0008f || rest > 0 || seen < 1f) { drew = now; invalidate() }
@@ -394,6 +398,7 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
 
     companion object {
         private const val TAG = "FoldDock"
+        private const val LOCK = "lock"
         /** Android refuses a second picture within a third of a second. */
         private const val GAP = 345L
         var instance: GlassService? = null; private set
