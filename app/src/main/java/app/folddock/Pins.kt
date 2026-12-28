@@ -75,10 +75,21 @@ object Pins {
         try { c.getSystemService(LauncherApps::class.java).startShortcut(a.pkg, id(a.key), null, null, a.user) }
         catch (e: Exception) {
             Log.w("FoldDock", "shortcut ${a.pkg}", e)
-            val app = Apps.all.firstOrNull { it.pkg == a.pkg && it.user == a.user }?.label ?: "its app"
-            val home = c.getSystemService(LauncherApps::class.java).hasShortcutHostPermission()
-            Toast.makeText(c, if (home) "This shortcut no longer works. Add it again from $app" else "Shortcuts only open while FoldDock is the default home app", Toast.LENGTH_LONG).show()
+            Toast.makeText(c, why(c, a), Toast.LENGTH_LONG).show()
         }
+    }
+
+    /** What is wrong with one that wouldn't open. */
+    private fun why(c: Context, a: AppInfo): String {
+        val app = Apps.all.firstOrNull { it.pkg == a.pkg && it.user == a.user }?.label ?: "its app"
+        val la = c.getSystemService(LauncherApps::class.java)
+        if (!la.hasShortcutHostPermission()) return "Shortcuts only open while FoldDock is the default home app"
+        val q = LauncherApps.ShortcutQuery().setPackage(a.pkg).setShortcutIds(listOf(id(a.key))).setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+        // Asking throws while the profile is locked. One that is gone was lost when its app was reinstalled or cleared.
+        val now = runCatching { la.getShortcuts(q, a.user) }.getOrNull() ?: return "Android won't open shortcuts right now. Try again in a moment"
+        val s = now.firstOrNull() ?: return "Android no longer has this shortcut. Add it again from $app"
+        if (!s.isEnabled) return "$app has turned this shortcut off" + (s.disabledMessage?.ifBlank { null }?.let { ": $it" } ?: ". Add it again from $app")
+        return "$app didn't open this shortcut. Try again, or add it again from $app"
     }
 
     /** Puts [s] in the first free place from [page] on. [hold] asks Android to keep it, and says whether it will. */

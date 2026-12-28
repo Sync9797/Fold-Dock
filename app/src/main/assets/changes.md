@@ -1,3 +1,9 @@
+## 0.28
+- Fixed: resized widgets and folders could jump back when moved, though there was room. They now go by the size you see, and fit right up to the edges and each other
+- A place is only highlighted if what you're dragging can go there
+- Moving something past a widget no longer leaves the widget pushed to the side
+- When a shortcut from another app doesn't open, FoldDock now says why
+
 ## 0.27
 - Fixed: on some phones an app pair opened, then opened all over again a few seconds later
 - Fixed: one app of a pair could also show up by itself in the recent apps while the pair was open

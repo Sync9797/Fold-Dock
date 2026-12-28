@@ -532,6 +532,38 @@ class Layout(private val c: Context) {
     fun within(page: Int, area: RectF, i: Item?) = stacked(page).filter { it !== i && hits(it.rect(), area) }
 
     /**
+     * Where [i] goes on [page] when held at [at]: on the nearest lines of the grid, or right against the edge of the page or
+     * of what is beside it, if that is as near. Things that were stretched don't fill their cells, so lines alone would keep
+     * them out of places they fit.
+     */
+    fun settle(page: Int, at: RectF, i: Item): RectF {
+        val w = at.width(); val h = at.height()
+        val near = RectF(at).apply { inset(-1f, -1f) }
+        val around = stacked(page).filter { it !== i && RectF.intersects(near, it.rect()) }.map { it.rect() }
+        fun spots(v: Float, size: Float, most: Int, edges: List<Float>): List<Float> {
+            val last = most - size
+            val line = Math.round(v).toFloat().coerceIn(0f, last).let { if (abs(last - v) < abs(it - v)) last else it }
+            return (listOf(line, floor(v), ceil(v), last) + edges).filter { it > -0.02f && it < last + 0.02f && (it == line || abs(it - v) <= 0.5f) }.map { it.coerceIn(0f, last) }.distinct()
+        }
+        val xs = spots(at.left, w, cols, around.flatMap { listOf(it.right, it.left - w) })
+        val ys = spots(at.top, h, rows, around.flatMap { listOf(it.bottom, it.top - h) })
+        fun rect(x: Float, y: Float) = RectF(x, y, x + w, y + h)
+        // The lines come first, and the rest only where they don't do.
+        val line = rect(xs[0], ys[0])
+        if (within(page, line, i).isEmpty()) return line
+        return xs.flatMap { x -> ys.map { y -> rect(x, y) } }.filter { within(page, it, i).isEmpty() }.minByOrNull { far(it, at) } ?: line
+    }
+    private fun far(a: RectF, b: RectF) = (a.left - b.left) * (a.left - b.left) + (a.top - b.top) * (a.top - b.top)
+
+    /** The free place nearest to [at] that is as big. */
+    fun nearestTo(page: Int, at: RectF, i: Item): RectF? {
+        val xs = (0..floor(cols - at.width() + 0.02f).toInt()).map { it.toFloat() } + (cols - at.width())
+        val ys = (0..floor(rows - at.height() + 0.02f).toInt()).map { it.toFloat() } + (rows - at.height())
+        return xs.flatMap { x -> ys.map { y -> RectF(x, y, x + at.width(), y + at.height()) } }
+            .filter { within(page, it, i).isEmpty() }.minByOrNull { far(it, at) }
+    }
+
+    /**
      * Where things on [page] would go to clear [area] for [i], without moving them yet. Each is pushed the first of its
      * [ways] that has room, taking along what is behind it, or else goes to the nearest free place. Null when the page is too full.
      */

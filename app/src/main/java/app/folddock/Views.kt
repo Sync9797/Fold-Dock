@@ -164,8 +164,10 @@ class CellGrid(c: Context, var cols: Int, var rows: Int) : ViewGroup(c) {
     fun cellAt(px: Float, py: Float) =
         (px / cellW).toInt().coerceIn(0, cols - 1) to (py / cellH).toInt().coerceIn(0, rows - 1)
 
-    fun showHover(x: Int, y: Int, w: Int, h: Int) {
-        hover = RectF(x * cellW, y * cellH, (x + w) * cellW, (y + h) * cellH).apply { inset(dp(4).toFloat(), dp(4).toFloat()) }
+    fun showHover(x: Int, y: Int, w: Int, h: Int) = showHover(RectF(x.toFloat(), y.toFloat(), (x + w).toFloat(), (y + h).toFloat()))
+    /** [r] is in cells. */
+    fun showHover(r: RectF) {
+        hover = RectF(r.left * cellW, r.top * cellH, r.right * cellW, r.bottom * cellH).apply { inset(dp(4).toFloat(), dp(4).toFloat()) }
         invalidate()
     }
 

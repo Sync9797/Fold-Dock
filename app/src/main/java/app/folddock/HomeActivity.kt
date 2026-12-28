@@ -1026,12 +1026,21 @@ class HomeActivity : Activity() {
     /** The place being hovered over, until things there give way. */
     private var waiting: Pair<Int, RectF>? = null
     private var give: Runnable? = null
+    /** A place that turned out to have no room. */
+    private var full: Pair<Int, RectF>? = null
 
-    private fun areaFor(d: Drag, g: CellGrid, l: FloatArray): RectF {
-        val (x, y) = originCell(g, l, d.item)
-        val w = minOf(d.item.w, g.cols); val h = minOf(d.item.h, g.rows)
-        val cx = x.coerceIn(0, g.cols - w).toFloat(); val cy = y.coerceIn(0, g.rows - h).toFloat()
-        return RectF(cx, cy, cx + w, cy + h)
+    /** The dragged item right under the finger, at the size it really has. */
+    private fun held(d: Drag, g: CellGrid, l: FloatArray): RectF {
+        val r = d.item.rect(); val w = minOf(r.width(), g.cols.toFloat()); val h = minOf(r.height(), g.rows.toFloat())
+        val cx = l[0] / g.cellW; val cy = l[1] / g.cellH
+        return RectF(cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2)
+    }
+
+    private fun areaFor(d: Drag, p: Int, g: CellGrid, l: FloatArray): RectF {
+        val r = held(d, g, l)
+        if (!d.item.small) return layout.settle(p, r, d.item)
+        val cx = Math.round(r.left).coerceIn(0, g.cols - 1).toFloat(); val cy = Math.round(r.top).coerceIn(0, g.rows - 1).toFloat()
+        return RectF(cx, cy, cx + 1, cy + 1)
     }
 
     /** What [d] would join if dropped here, a folder or a stack, and whether it is squarely over it. */
@@ -1048,16 +1057,16 @@ class HomeActivity : Activity() {
 
     /** Pushes things away from the edge the drag came in over. */
     private fun makeWay(d: Drag, p: Int, g: CellGrid, l: FloatArray, area: RectF): Nudge? {
-        val cx = l[0] / g.cellW; val cy = l[1] / g.cellH
-        val held = RectF(cx - d.item.w / 2f, cy - d.item.h / 2f, cx + d.item.w / 2f, cy + d.item.h / 2f)
+        val held = held(d, g, l)
         val first = HashMap<Item, Layout.Way>()
         val to = layout.push(p, area, d.item) { o ->
             val r = o.rect()
             // How far in it is over each edge, on screen. The least is where it came in.
             val order = listOf(Layout.Way.RIGHT to (held.right - r.left) * g.cellW, Layout.Way.LEFT to (r.right - held.left) * g.cellW,
-                Layout.Way.DOWN to (held.bottom - r.top) * g.cellH, Layout.Way.UP to (r.bottom - held.top) * g.cellH).sortedBy { it.second }.map { it.first }
-            // Keep going the way it already went, or it would jump about.
-            (listOfNotNull(nudge?.ways?.get(o)) + order).distinct().also { first[o] = it.first() }
+                Layout.Way.DOWN to (held.bottom - r.top) * g.cellH, Layout.Way.UP to (r.bottom - held.top) * g.cellH).sortedBy { it.second }
+            // Keep going the way it already went, or it would jump about, unless that has become far the longer way.
+            val same = nudge?.ways?.get(o)?.takeIf { w -> order.first { it.first == w }.second <= 2 * order[0].second.coerceAtLeast(g.cellH / 2) }
+            (listOfNotNull(same) + order.map { it.first }).distinct().also { first[o] = it.first() }
         } ?: return null
         return Nudge(p, area, g, to, first)
     }
@@ -1143,8 +1152,8 @@ class HomeActivity : Activity() {
 
     private fun hoverPage(d: Drag, p: Int, g: CellGrid, l: FloatArray) {
         if (shaking(d, p, g, l)) { shaken?.let { t -> g.showHover(t.x, t.y, t.w, t.h) }; return }
-        val area = areaFor(d, g, l)
-        fun mark(r: RectF) = g.showHover(r.left.toInt(), r.top.toInt(), r.width().toInt(), r.height().toInt())
+        val area = areaFor(d, p, g, l)
+        fun mark(r: RectF) = g.showHover(r)
         if (nudge?.let { it.page == p && it.area == area } == true) { hush(); mark(area); return }
         val join = joins(d, p, g, l)
         if (join == null && layout.within(p, area, d.item).isEmpty()) { calm(); mark(area); return }
@@ -1152,22 +1161,23 @@ class HomeActivity : Activity() {
         else if (waiting != p to area) {
             hush(); waiting = p to area
             // Longer over what it could join, so there is time to get to the middle of it.
-            give = Runnable { give = null; makeWay(d, p, g, l, area)?.let { show(it); clearHover(); mark(area) } }.also { main.postDelayed(it, if (join != null) 450 else 120) }
+            give = Runnable { give = null; makeWay(d, p, g, l, area).let { n -> show(n); clearHover(); if (n != null) mark(area) else if (join == null) full = p to area } }.also { main.postDelayed(it, if (join != null) 450 else 120) }
         }
-        join?.first?.let { t -> g.showHover(t.x, t.y, t.w, t.h) } ?: mark(area)
+        // Nothing is marked where it can't go.
+        if (join != null) join.first.let { t -> g.showHover(t.x, t.y, t.w, t.h) } else if (full != p to area) mark(area)
     }
 
     /** Drops [d] where things have made way, or can. False when it should join something or just find a free place. */
     private fun dropNudged(d: Drag, p: Int, g: CellGrid, l: FloatArray): Boolean {
-        val area = areaFor(d, g, l)
+        val area = areaFor(d, p, g, l)
         val n = nudge?.takeIf { it.page == p && it.area == area }
             ?: if (joins(d, p, g, l) != null || layout.within(p, area, d.item).isEmpty()) return false else makeWay(d, p, g, l, area) ?: return false
-        val i = d.item; val exact = i.frame
+        val i = d.item
         if (d.folder != null) d.folder.apps.remove(i.entry); layout.items -= i
         layout.shift(n.to)
         i.page = p; i.x = area.left.toInt(); i.y = area.top.toInt()
         layout.items += i
-        if (exact != null) layout.setRect(i, exact.apply { offsetTo(area.left, area.top) })
+        if (!i.small) layout.setRect(i, area)
         return true
     }
 
@@ -1226,11 +1236,11 @@ class HomeActivity : Activity() {
                     else if (dropShaken(d, p)) Unit
                     else if (dropNudged(d, p, g, l)) { if (d.item.type == Item.WIDGET || d.item.w * d.item.h > 1) moved = d.item }
                     else if (onto != null) { layout.items -= d.item; onto.stack = onto.stack + d.item.stack; onto.widget = d.item.widget }
-                    else { drop(d, p, originCell(g, l, d.item)); if (d.item.type == Item.WIDGET || d.item.w * d.item.h > 1) moved = d.item } }
+                    else { if (d.item.small) drop(d, p, originCell(g, l, d.item)) else settle(d, p, areaFor(d, p, g, l)); if (d.item.type == Item.WIDGET || d.item.w * d.item.h > 1) moved = d.item } }
             }
             DragEvent.ACTION_DRAG_ENDED -> {
                 sorting?.settle(); sorting = null; if (carrying) putDown()
-                hush(); nudge = null; shaken = null; shakes.clear()
+                hush(); nudge = null; full = null; shaken = null; shakes.clear()
                 edge = 0; main.removeCallbacks(turnPage); extraPage = false
                 remove.visibility = View.GONE; clearHover(); commit()
                 dragFrom?.let { offer(it, if (removed) null else if (d.fresh) "Added" else "Moved") }; dragFrom = null
@@ -1241,6 +1251,16 @@ class HomeActivity : Activity() {
             }
         }
         return true
+    }
+
+    /** Puts a widget or folder at [area], or in the nearest place with room for it. */
+    private fun settle(d: Drag, p: Int, area: RectF) {
+        val i = d.item
+        val to = if (layout.within(p, area, i).isEmpty()) area else layout.nearestTo(p, area, i)
+        if (to == null || i.page == p && i in layout.items && to != area && to == i.rect()) { Toast.makeText(this, "No room here", Toast.LENGTH_SHORT).show(); return }
+        d.folder?.apps?.remove(i.entry); layout.items -= i
+        i.page = p; layout.items += i
+        layout.setRect(i, to)
     }
 
     private fun dropInDock(d: Drag, l: FloatArray) {
