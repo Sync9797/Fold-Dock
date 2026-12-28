@@ -11,11 +11,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
-import android.graphics.Rect
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.content.res.ColorStateList
@@ -50,7 +46,6 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
-import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
@@ -63,6 +58,8 @@ class DeskActivity : Activity() {
     private lateinit var face: DeskFace
     private lateinit var side: LinearLayout
     private lateinit var close: View
+    /** The style, which shows with the close button. */
+    private lateinit var name: TextView
     private lateinit var alarm: TextView
     private lateinit var power: TextView
     private lateinit var music: LinearLayout
@@ -127,10 +124,14 @@ class DeskActivity : Activity() {
             setImageResource(R.drawable.act_close); setColorFilter(TEXT); val p = dp(14); setPadding(p, p, p, p)
             background = press(true); contentDescription = "Close the clock"; setOnClickListener { leave() }
         }
+        name = label(16f, TEXT).apply {
+            setPadding(dp(22), dp(12), dp(22), dp(12)); background = press(true); contentDescription = "Next clock style"; setOnClickListener { turn(1) }
+        }
         root = FrameLayout(this).apply {
             setBackgroundColor(Color.BLACK)
             addView(all, FrameLayout.LayoutParams(-1, -1))
             addView(close, FrameLayout.LayoutParams(dp(52), dp(52), Gravity.TOP or Gravity.END).apply { val m = dp(20); setMargins(m, m, m, m) })
+            addView(name, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(28) })
         }
         setContentView(root)
         arrange()
@@ -264,12 +265,44 @@ class DeskActivity : Activity() {
 
     // ---- The close button, which shows for a moment at a touch ----
 
-    private val fade = Runnable { close.animate().alpha(0f).setDuration(400).withEndAction { close.visibility = View.INVISIBLE } }
+    private val fade = Runnable { for (v in listOf(close, name)) v.animate().alpha(0f).setDuration(400).withEndAction { v.visibility = View.INVISIBLE } }
     private fun wake() {
-        main.removeCallbacks(fade); close.animate().cancel(); close.visibility = View.VISIBLE; close.alpha = 0.7f
+        main.removeCallbacks(fade)
+        name.text = "\u2039   ${DeskFace.names[face.style]}   \u203a"
+        close.animate().cancel(); close.visibility = View.VISIBLE; close.alpha = 0.7f
+        name.animate().cancel(); name.visibility = View.VISIBLE; name.alpha = 0.7f
         main.postDelayed(fade, 4000)
     }
-    override fun dispatchTouchEvent(e: MotionEvent): Boolean { if (e.actionMasked == MotionEvent.ACTION_DOWN) wake(); return super.dispatchTouchEvent(e) }
+
+    /** The next or the last style, which comes in from that side. */
+    private fun turn(by: Int) {
+        val all = DeskFace.names.keys.toList()
+        val to = all[(all.indexOf(face.style) + by + all.size) % all.size]
+        Prefs.of(this).edit().putString(DeskFace.KEY, to).apply()
+        val far = dp(70).toFloat() * by
+        face.animate().translationX(-far).alpha(0f).setDuration(130).withEndAction {
+            face.style = to; face.translationX = far
+            face.animate().translationX(0f).alpha(1f).setDuration(260).setInterpolator(android.view.animation.OvershootInterpolator(1.4f)).start()
+        }.start()
+        face.style.let { name.text = "\u2039   ${DeskFace.names[to]}   \u203a" }
+        main.removeCallbacks(fade); main.postDelayed(fade, 4000)
+    }
+    private var downX = 0f; private var downY = 0f; private var swiped = false
+    /** Swiping sideways anywhere changes the style. */
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y; swiped = false; wake() }
+            MotionEvent.ACTION_MOVE -> {
+                val dx = e.x - downX
+                if (!swiped && abs(dx) > dp(48) && abs(dx) > abs(e.y - downY) * 1.5f) {
+                    swiped = true; turn(if (dx < 0) 1 else -1)
+                    // What was under the finger mustn't take it for a tap.
+                    val c = MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL }; super.dispatchTouchEvent(c); c.recycle()
+                }
+            }
+        }
+        return if (swiped) true else super.dispatchTouchEvent(e)
+    }
     override fun onWindowFocusChanged(on: Boolean) {
         super.onWindowFocusChanged(on)
         if (on) window.insetsController?.run { systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE; hide(WindowInsets.Type.systemBars()) }
@@ -292,38 +325,6 @@ class DeskActivity : Activity() {
             runCatching { c.startActivity(intent(c, stand)) }.onFailure { android.util.Log.w("FoldDock", "clock", it); android.widget.Toast.makeText(c, "The clock couldn't open: ${it.message}", android.widget.Toast.LENGTH_LONG).show() }
         }
         fun hide() { live?.leave() }
-    }
-}
-
-/** The time as big as fits, with the date under it. */
-class DeskFace(c: Context) : View(c) {
-    private val big = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFECECF1.toInt(); typeface = Typeface.create(Typeface.DEFAULT, 300, false); textAlign = Paint.Align.CENTER; fontFeatureSettings = "tnum" }
-    private val small = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF9A9AA5.toInt(); typeface = Typeface.create(Typeface.DEFAULT, 400, false); textAlign = Paint.Align.CENTER }
-    private var time = ""; private var widest = ""; private var date = ""
-    private val r = Rect()
-
-    fun show(at: Long, seconds: Boolean) {
-        val day = DateFormat.is24HourFormat(context)
-        val cal = Calendar.getInstance().apply { timeInMillis = at }
-        time = DateFormat.format((if (day) "HH:mm" else "h:mm") + if (seconds) ":ss" else "", cal).toString()
-        // The size goes by the widest time there is, so it doesn't change through the day.
-        widest = (if (day || cal.get(Calendar.HOUR) == 0 || cal.get(Calendar.HOUR) >= 10) "00:00" else "0:00") + if (seconds) ":00" else ""
-        date = DateFormat.format(DateFormat.getBestDateTimePattern(Locale.getDefault(), "EEEEMMMMd"), cal).toString()
-        contentDescription = "$time, $date"
-        invalidate()
-    }
-
-    override fun onDraw(g: Canvas) {
-        if (time.isEmpty()) return
-        big.textSize = 100f
-        big.textSize = 100f * minOf(width * 0.86f / big.measureText(widest), height * 0.5f / 72f)
-        big.getTextBounds("0", 0, 1, r); val high = r.height().toFloat()
-        small.textSize = (big.textSize * 0.15f).coerceIn(context.dp(16).toFloat(), context.dp(30).toFloat())
-        small.textSize *= minOf(1f, width * 0.86f / small.measureText(date))
-        val gap = small.textSize * 1.1f
-        val top = (height - high - gap - small.textSize) / 2
-        g.drawText(time, width / 2f, top + high, big)
-        g.drawText(date, width / 2f, top + high + gap + small.textSize * 0.8f, small)
     }
 }
 

@@ -624,6 +624,31 @@ class SettingsActivity : Activity() {
         }
     }
 
+    /** Every clock style, small and running. */
+    private fun faces() {
+        val p = Prefs.of(this); val now = p.getString(DeskFace.KEY, "simple")
+        val strip = LinearLayout(this).apply { setPadding(dp(12), 0, dp(12), dp(12)) }
+        var chosen: View? = null
+        for ((id, name) in DeskFace.names) strip.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER_HORIZONTAL; contentDescription = "$name clock"
+            if (id == now) chosen = this
+            addView(android.widget.FrameLayout(context).apply {
+                background = rounded(android.graphics.Color.BLACK, dp(18).toFloat()).apply { if (id == now) setStroke(dp(3), pal.accent) }
+                addView(DeskFace(context).apply {
+                    style = id; importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    val tick = object : Runnable { override fun run() { if (!isAttachedToWindow) return; val t = System.currentTimeMillis(); show(t, p.getBoolean("desk_seconds", false)); postDelayed(this, 1000 - t % 1000) } }
+                    show(System.currentTimeMillis(), p.getBoolean("desk_seconds", false)); post(tick)
+                }, android.widget.FrameLayout.LayoutParams(-1, -1).apply { setMargins(dp(8), dp(8), dp(8), dp(8)) })
+            }, LinearLayout.LayoutParams(dp(168), dp(124)))
+            addView(text(name, 14f, if (id == now) pal.accent else pal.text).apply { setPadding(0, dp(6), 0, 0) })
+            setOnClickListener { p.edit().putString(DeskFace.KEY, id).apply(); fill() }
+        }, LinearLayout.LayoutParams(-2, -2).apply { marginStart = dp(4); marginEnd = dp(8) })
+        card!!.addView(android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false; addView(strip)
+            post { chosen?.let { scrollTo((it.left - (width - it.width) / 2).coerceAtLeast(0), 0) } }
+        })
+    }
+
     private fun clockPage() {
         newCard()
         row("Show the clock", "Stand the phone half open. Touch the clock for its close button", text("Open", 15f, pal.accent)).setOnClickListener { DeskActivity.show(this) }
@@ -640,8 +665,11 @@ class SettingsActivity : Activity() {
         if (getSystemService(android.hardware.SensorManager::class.java).getDefaultSensor(android.hardware.Sensor.TYPE_HINGE_ANGLE) != null)
             toggle("Open by itself", DeskStand.KEY, false, "Leave the phone half open for about 3 seconds, on the home or lock screen: like a laptop, as a tent, or lying down with one half raised. It closes when you open it flat or shut it. Dynamic Glass then stays off the cover screen") { fill() }
         if (Prefs.of(this).getBoolean(DeskStand.KEY, false)) row("What it last saw", DeskStand.story().ifEmpty { "Nothing yet. Fold the phone half open, then look here again" }, null)
+        head("Style")
+        row("Clock style", "Tap one here, or swipe sideways on the clock itself", null)
+        faces()
         head("Look")
-        toggle("Seconds", "desk_seconds", false)
+        toggle("Seconds", "desk_seconds", false) { fill() }
         toggle("Own brightness", "desk_own", false, "Off uses your phone's brightness") { box.post { fill() } }
         if (Prefs.of(this).getBoolean("desk_own", false)) slider("Brightness", "desk_light", 30, 5, 100, 5)
         head("Music")

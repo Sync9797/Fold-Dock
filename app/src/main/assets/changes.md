@@ -1,3 +1,6 @@
+## 0.33
+- Desk clock: six styles. Simple, Flip like the old HTC phones, Dark flip, Material with hours and minutes on turning shapes, Cookie with hands, and One UI. Swipe sideways on the clock to change it, or pick one on its page in the settings
+
 ## 0.32
 - Third app, the tab that swaps a third app into split screen, has its own page under Settings, Experimental. Turn it off there to go back to Samsung's own split screen: the tab and its menu entry are gone, and pairs that used it open as Samsung's three-way split
 - Fixed: in split screen, the taskbar could disappear by itself right after you swiped it up

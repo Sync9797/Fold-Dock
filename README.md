@@ -60,6 +60,7 @@ pop-up window (drop in the middle).
 | `FoldGlass.kt` | Experiment: the screen as frosted glass while folding, in a service of its own |
 | `Hinge.kt` | How far the phone is open, from the public sensor, the gyroscope and, through Shizuku, the system log and the list of sensor readings |
 | `DeskClock.kt` | The desk clock, its quick settings button, and opening it when the phone stands half open |
+| `DeskFace.kt` | The styles of the desk clock |
 | `ThreeRow.kt` | Three apps, two at a time, with the third as a tab at the edge |
 | `Pairs.kt` | App pairs, two to four apps behind one icon, and Samsung's three-way split |
 | `ShizukuHelp.kt` | Asks Shizuku for the permissions that split and the repair need |
