@@ -114,6 +114,9 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
 
     /** A picture of the screen, and smaller ones to blur it with. [of] is what was open, [rot] how the phone was held. Never leaves memory. */
     private class Shot(val all: Bitmap, val mid: Bitmap, val small: Bitmap, val w: Int, val h: Int, val of: String?, val rot: Int) {
+        private val taken = SystemClock.uptimeMillis()
+        /** Apps may show something else by now, such as another call. The home screen hardly changes. */
+        val fresh get() = of == "home" || SystemClock.uptimeMillis() - taken < 30_000
         /** Its size with the phone upright, where the hinge runs from top to bottom. */
         val sideways = rot == Surface.ROTATION_90 || rot == Surface.ROTATION_270
         val uw = if (sideways) h else w
@@ -171,7 +174,7 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         // Shizuku may have been started since.
         hinge?.listen() ?: Hinge(this) { moving() }.let { hinge = it; it.start() }
     }
-    private fun sleep() { hinge?.stop(); hinge = null; clear(); lastInner = null; lastCover = null; play = 0 }
+    private fun sleep() { hinge?.stop(); hinge = null; clear(); lastInner = null; lastCover = null; play = 0; away = Float.NaN }
 
     private fun attach() {
         val d = getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
@@ -186,12 +189,12 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         val was = inner; val held = pane?.s?.rot
         attach()
         if (was == inner) { if (held != null && held != rot) { clear(); again() }; return }
-        clear()
+        clear(); away = Float.NaN; leave = 0
         val h = hinge ?: return
         if (play > 0 || SystemClock.uptimeMillis() - h.moved > 2500) return
         Log.d(TAG, "glass switched to ${if (inner) "inner" else "cover"} at ${h.angle()}")
         opened = SystemClock.uptimeMillis(); tries = 0
-        val known = (if (inner) lastInner else lastCover)?.takeIf { it.of != null && it.of == open() && it.rot == rot }
+        val known = (if (inner) lastInner else lastCover)?.takeIf { it.of != null && it.of == open() && it.rot == rot && it.fresh }
         // With no smooth angle, it starts from where this screen comes on.
         if (!h.live) h.jump(if (inner) 90f else 60f)
         // Seen before with the same thing open, so it can start at once. Otherwise the screen has to be drawn first.
@@ -206,16 +209,31 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     /** How frosted the glass is, from 0 to 1. */
     private fun amount(angle: Float): Float = if (angle.isNaN()) 0f else if (inner) ((174 - angle) / (174 - 85)).coerceIn(0f, 1f) else ((angle - 8) / (80 - 8)).coerceIn(0f, 1f)
 
-    /** The desk clock is there. The glass would be in its way. */
-    private fun clock() = play == 0L && DeskActivity.open
+    /** The desk clock is there, or a call, whose buttons have to be seen. The glass would be in the way. */
+    private fun clock() = play == 0L && (DeskActivity.open || calling())
+    private val audio by lazy { getSystemService(android.media.AudioManager::class.java) }
+    private fun calling() = audio.mode != android.media.AudioManager.MODE_NORMAL
+    /** Until when the cover is left alone, after the glass has gone from it without the phone being opened or shut. */
+    private var leave = 0L
 
-    private fun moving() { if (pane == null && play == 0L) begin() }
+    /** The angle at which it was touched away, or NaN. It is being used like that, such as for reading, and a hand is never quite still. */
+    private var away = Float.NaN
+    private fun moving() {
+        val h = hinge ?: return
+        if (!away.isNaN()) {
+            // Until it is flat or shut again, or clearly being folded further.
+            if (h.ended) away = Float.NaN
+            else if (h.live && abs(h.angle() - away) > 35) away = Float.NaN
+            if (h.ended || !away.isNaN()) return
+        }
+        if (pane == null && play == 0L) begin()
+    }
 
     /** Takes a picture and puts the glass over it. */
     private fun begin() {
         val h = hinge ?: return
-        if (clock()) return
         val now = SystemClock.uptimeMillis()
+        if (clock() || play == 0L && (!away.isNaN() || now < leave)) return
         if (now - asked < GAP) return
         // Lying flat or shut, with nothing to show yet.
         if (play == 0L && amount(h.angle()) <= 0.0f && now - h.moved > 400) return
@@ -284,7 +302,7 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     @SuppressLint("RtlHardcoded")
     private fun show(s: Shot) {
         clear()
-        if (clock()) return
+        if (clock() || play == 0L && !away.isNaN()) return
         val v = runCatching { Pane(ctx, s) }.onFailure { Log.w(TAG, "glass", it) }.getOrNull() ?: return
         val lp = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_NOT_TOUCHABLE or LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or LayoutParams.FLAG_LAYOUT_IN_SCREEN or LayoutParams.FLAG_LAYOUT_NO_LIMITS or LayoutParams.FLAG_HARDWARE_ACCELERATED,
@@ -320,10 +338,15 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         private val look = RuntimeShader(FoldGlass.LOOK)
         private val paint = Paint().apply { shader = look }
         /** What the open screen showed last, to look through to from the cover. */
-        private val beyond = if (inner) null else lastInner?.takeIf { it.of != null && it.of == s.of && it.rot == s.rot }
+        private val beyond = if (inner) null else lastInner?.takeIf { it.of != null && it.of == s.of && it.rot == s.rot && it.fresh }
         /** The clock may come up on the cover, so there the glass only stays while the phone moves. */
         private val short = !inner && Prefs.of(c).getBoolean(DeskStand.KEY, false)
         private var now = 0f; private var part = 0f; private var seen = 1f; private var rest = 0L; private var touched = false; private var drew = -1f
+        /** How fast it is being folded, in degrees a second. */
+        private var pace = 0f; private var was = Float.NaN; private var last = 0L; private var tapped = 0L
+        /** Where it was when it last really went on, and when that was. A hand that holds it moves it a little all the time. */
+        private var mark = Float.NaN; private var went = born
+        private var call = false; private var asked = 0L
 
         init {
             // From the picture to the upright phone, then to the size it has there.
@@ -361,23 +384,34 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
         }
         /** False once there is nothing left to show. */
         private fun step(): Boolean {
-            val t = SystemClock.uptimeMillis(); val a = amount(angle())
+            val t = SystemClock.uptimeMillis(); val at = angle(); val a = amount(at)
+            if (t > last) { if (!was.isNaN()) pace += (abs(at - was) * 1000 / (t - last) - pace) * 0.15f; was = at; last = t }
             // Eases in, unless this screen has only just come on.
             part = if (born - opened < 60) 1f else ((t - born) / 140f).coerceIn(0f, 1f)
             now = a * part
             // Held half open it stays, until the phone is used that way: touched, left like that for a while, or a desk clock, which the glass would cover.
-            val held = t - maxOf(hinge?.moved ?: 0, born)
-            val still = play == 0L && (touched || held > 20_000 || DeskActivity.open || short && held > 500)
+            if (mark.isNaN() || abs(at - mark) > 6) { mark = at; went = t }
+            val held = t - went
+            if (t - asked > 250) { asked = t; call = calling() }
+            // On the cover it is only for the way there. The phone may say late that it is shut, or never.
+            val over = !inner && (held > 1500 || t - born > 6000)
+            val still = play == 0L && (touched || held > 20_000 || DeskActivity.open || call || over || short && held > 500)
+            if (play == 0L && over && !touched) leave = t + 3000
+            if (play == 0L && away.isNaN() && (touched || held > 20_000)) away = at
             if (still) { if (rest == 0L) rest = t } else rest = 0
-            seen = if (rest == 0L) (seen + 0.1f).coerceAtMost(1f) else (1 - (t - rest) / 350f).coerceIn(0f, 1f)
+            seen = if (rest == 0L) (seen + 0.1f).coerceAtMost(1f) else (1 - (t - rest) / if (touched) 180f else 350f).coerceIn(0f, 1f)
             if (abs(now - drew) > 0.0008f || rest > 0 || seen < 1f) { drew = now; invalidate() }
             return seen > 0f && (a > 0.004f || t - born < 300 || play > 0)
         }
 
-        /** Only tells that something underneath was touched. A thumb that moves while folding doesn't count. */
+        /** Only tells that something underneath was touched. A hand that takes hold while folding doesn't count, unless it taps twice. */
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(e: android.view.MotionEvent): Boolean {
-            if (e.action == android.view.MotionEvent.ACTION_OUTSIDE && SystemClock.uptimeMillis() - maxOf(hinge?.moved ?: 0, born) > 700) touched = true
+            if (e.action == android.view.MotionEvent.ACTION_OUTSIDE) {
+                val t = SystemClock.uptimeMillis()
+                if (pace < 25 && t - born > 350 || t - tapped < 1200) touched = true
+                tapped = t
+            }
             return false
         }
 

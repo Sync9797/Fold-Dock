@@ -1,3 +1,9 @@
+## 0.36
+- Dynamic Glass: for reading with the phone slightly folded, tap the screen once and the blur clears. It then stays away, even as your hands move a little, until you open the phone flat or shut it. While you are still folding, tap twice
+- Fixed: the glass could get stuck on the cover screen. It now clears there after a moment, whatever the phone says about its hinge
+- Fixed: the glass could show an old picture of an app, such as an earlier call
+- Dynamic Glass stays away during calls, so that their buttons are always in sight
+
 ## 0.35
 - App list: sections now slide. Swipe sideways and the next section follows your finger, or let go early to go back. Tapping a section slides to it
 - Three apps from the taskbar: with two apps side by side on the inner screen, drag a third out of the taskbar and drop it on the top or bottom of either one. The middle replaces that app. This needs Three apps side by side set up under Settings, Setup

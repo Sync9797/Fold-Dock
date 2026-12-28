@@ -41,6 +41,8 @@ class Hinge(private val c: Context, private val onMove: () -> Unit) : SensorEven
     private var shown = Float.NaN; private var drawn = 0L
 
     val known get() = !last.isNaN()
+    /** Flat or shut, as last said for certain. */
+    val ended get() = last <= 8f || last >= 172f
     /** When it last moved. */
     val moved get() = at
     /** Above 0 while opening, below while closing. */
@@ -180,6 +182,8 @@ class Hinge(private val c: Context, private val onMove: () -> Unit) : SensorEven
     private fun read(v: Float, time: Long, from: Int?) {
         val old = last; val was = at
         if (from != null) {
+            // Written before it was said to be flat or shut, but read after. It would stay at that for good.
+            if (ended && time < stopped + 150) return
             if (fine == 0L || SystemClock.uptimeMillis() - fine > 400) note("exact $v by $from")
             fine = SystemClock.uptimeMillis()
             val t = tracks[from]
