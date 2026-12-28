@@ -101,7 +101,12 @@ class DrawerView(
     private var tab: String? = last
     private val list = RecyclerView(c)
     /** Folders, in a row that stays put above the apps. */
-    private val shelf = HorizontalScrollView(c)
+    private val shelf = object : HorizontalScrollView(c) {
+        // When they all fit, a sideways swipe there is for the next section.
+        private val scrolls get() = canScrollHorizontally(1) || canScrollHorizontally(-1)
+        override fun onInterceptTouchEvent(e: MotionEvent) = scrolls && super.onInterceptTouchEvent(e)
+        @SuppressLint("ClickableViewAccessibility") override fun onTouchEvent(e: MotionEvent) = scrolls && super.onTouchEvent(e)
+    }
     private var folders: List<DrawerFolder> = emptyList()
     private var open: FrameLayout? = null
     /** The apps of the folder that is open. */
@@ -222,11 +227,11 @@ class DrawerView(
     }
 
     override fun onAttachedToWindow() { super.onAttachedToWindow(); Apps.observe(observer); refresh() }
-    override fun onDetachedFromWindow() { Apps.unobserve(observer); super.onDetachedFromWindow() }
+    override fun onDetachedFromWindow() { slide?.finish(); Apps.unobserve(observer); super.onDetachedFromWindow() }
 
     private fun rowsThatFit() = ((if (thumb) room.height - dp(64 + 24) - (if (shelf.visibility == VISIBLE) dp(98) * shelfRows else 0) else list.height) / dp(96)).coerceAtLeast(1)
 
-    fun reset() { endBrush(); closeFolder(); tab = last; sought = false; picked = null; filling = null; searching = false; if (search.text.isNotEmpty()) search.setText(""); list.scrollToPosition(0); hideKeyboard(); refresh() }
+    fun reset() { slide?.finish(); grabbed = false; endBrush(); closeFolder(); tab = last; sought = false; picked = null; filling = null; searching = false; if (search.text.isNotEmpty()) search.setText(""); list.scrollToPosition(0); hideKeyboard(); refresh() }
     /** Says what the next tap is for, or null for the usual text. */
     fun prompt(s: String?) { search.hint = s ?: "Search apps"; asked = s; refresh() }
     private var asked: String? = null
@@ -269,6 +274,8 @@ class DrawerView(
         body.addView(shelf, LayoutParams(-1, dp(98)))
         body.addView(list, LayoutParams(-1, -2))
         if (paged) body.addView(dots, LayoutParams(-1, dp(24)))
+        // The heading glides from one height to another between sections.
+        room.clipChildren = false
         // Only as tall as its apps, so a short section sits at the bottom.
         room.addView(body, FrameLayout.LayoutParams(-1, -2, android.view.Gravity.BOTTOM))
         addView(room, LayoutParams(-1, 0, 1f).apply { topMargin = dp(16) })
@@ -411,7 +418,7 @@ class DrawerView(
         }
     }
 
-    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); if (w != ow) post { refresh() } }
+    override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { super.onSizeChanged(w, h, ow, oh); if (w != ow) slide?.finish(); if (w != ow) post { refresh() } }
 
     /** What holding a folder offers, besides dragging it to the home screen. */
     fun folderActs(f: DrawerFolder) = listOf(
@@ -439,7 +446,7 @@ class DrawerView(
 
     /** Shows every app, section by section, to tick the ones that go in [f]. */
     private fun choose(f: DrawerFolder) {
-        closeFolder(); filling = f; picked = LinkedHashSet(inside(f).map { it.key }); tab = null
+        slide?.finish(); closeFolder(); filling = f; picked = LinkedHashSet(inside(f).map { it.key }); tab = null
         list.scrollToPosition(0); refresh()
     }
     private fun filled(l: List<AppInfo>) {
@@ -624,6 +631,7 @@ class DrawerView(
         it.findFirstCompletelyVisibleItemPosition().takeIf { p -> p >= 0 } ?: it.findFirstVisibleItemPosition() }.coerceAtLeast(0) }
 
     fun showKeyboard() {
+        slide?.finish()
         if (thumb) { searching = true; tab = null; refresh(); removeCallbacks(lift); post(lift) }
         search.requestFocus()
         search.post { context.getSystemService(InputMethodManager::class.java).showSoftInput(search, 0) }
@@ -774,7 +782,7 @@ class DrawerView(
                         FrameLayout.LayoutParams(dp(9), dp(9), android.view.Gravity.CENTER).apply { leftMargin = dp(12); bottomMargin = dp(12) })
                     if (t == tab) addView(View(context).apply { background = rounded(pal.accent, dp(2).toFloat()) },
                         FrameLayout.LayoutParams(dp(30), dp(4), android.view.Gravity.BOTTOM or android.view.Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(3) })
-                    setOnClickListener { pick(t) }
+                    setOnClickListener { turnTo(t) }
                     if (t != null) setOnLongClickListener { settings("section:$t"); true }
                 }, cell(n))
             }
@@ -788,7 +796,7 @@ class DrawerView(
                 text = sections.firstOrNull { it.id == t }?.name ?: "All"; textSize = 14f; setPadding(dp(16), dp(9), dp(16), dp(9))
                 setTextColor(if (t == tab) pal.surface else pal.text)
                 background = rounded(if (t == tab) pal.accent else pal.raised, dp(20).toFloat())
-                setOnClickListener { pick(t) }
+                setOnClickListener { turnTo(t) }
             }, LayoutParams(-2, -2).apply { marginEnd = dp(8) })
         }
         reveal()
@@ -805,6 +813,22 @@ class DrawerView(
     private fun pick(t: String?) {
         tab = t; if (filling == null) last = t
         list.scrollToPosition(0); refresh()
+    }
+
+    private var slide: SectionSlide? = null
+    /** Opens section [t], sliding over from the one that shows. Under a finger it waits to be moved. */
+    private fun turnTo(t: String?, held: Boolean = false) {
+        slide?.finish()
+        val was = tab; val way = tabIds.indexOf(t).compareTo(tabIds.indexOf(was))
+        // Before it has been laid out there is nothing to slide.
+        if (way == 0 || !isHardwareAccelerated || windowVisibility != VISIBLE || width == 0 || list.isLayoutRequested) { pick(t); return }
+        val place = list.layoutManager?.onSaveInstanceState()
+        slide = SectionSlide(this, listOfNotNull(list, shelf, dots.takeIf { paged }), head.takeIf { thumb }, name.takeIf { thumb }, way) { on ->
+            slide = null
+            if (!on) { pick(was); place?.let { list.layoutManager?.onRestoreInstanceState(it) } }
+        }
+        pick(t)
+        slide?.run { put(0f); if (!held) go(true) }
     }
 
     private var revealed: String? = null
@@ -882,7 +906,7 @@ class DrawerView(
         if (slowly) v.animate().alpha(a).setDuration(250).start() else v.alpha = a
     }
 
-    override fun dispatchDraw(cv: android.graphics.Canvas) { super.dispatchDraw(cv); wave.draw(cv) }
+    override fun dispatchDraw(cv: android.graphics.Canvas) { super.dispatchDraw(cv); slide?.draw(cv); wave.draw(cv) }
 
     // Pulling down while the list is at the top closes the sheet.
     private val slop = ViewConfiguration.get(c).scaledTouchSlop
@@ -892,17 +916,44 @@ class DrawerView(
     /** In the scrolling list, a sideways swipe moves between sections. */
     private fun sideways(dx: Float, dy: Float): Boolean {
         if (paged || tabs.childCount == 0 || Math.abs(dx) <= slop * 3 || Math.abs(dx) <= Math.abs(dy) * 2) return false
-        tabIds.getOrNull(tabIds.indexOf(tab) + if (dx < 0) 1 else -1).let { t -> if (t != null || dx > 0) pick(t) }
+        slide?.finish()
+        val to = tabIds.indexOf(tab) + if (dx < 0) 1 else -1
+        if (to in tabIds.indices) turnTo(tabIds[to], true)
+        grabbed = true; grabX = downX + Math.copySign(slop * 3f, dx)
+        slide?.let { it.put(-it.way * (downX + dx - grabX) / width) }
+        parent?.requestDisallowInterceptTouchEvent(true)
         downX = Float.NaN
         return true
+    }
+    /** A finger is moving from one section to another. */
+    private var grabbed = false; private var grabX = 0f
+    private val speed = android.view.VelocityTracker.obtain()
+    /** From the first touch on, as a quick flick is over soon after it is seen to be one. */
+    private fun time(e: MotionEvent) { val raw = MotionEvent.obtain(e); raw.setLocation(e.rawX, e.rawY); speed.addMovement(raw); raw.recycle() }
+    private fun drag(e: MotionEvent) {
+        val s = slide
+        when (e.actionMasked) {
+            MotionEvent.ACTION_MOVE -> s?.put(-s.way * (e.x - grabX) / width)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                grabbed = false
+                speed.computeCurrentVelocity(1000)
+                // Quick flicks count however short they are. Slowly, a third of the way is enough to mean it.
+                val took = e.eventTime - e.downTime
+                // A long section can take a moment to appear, and then the finger seems to have stopped. A quick swipe is judged as a whole.
+                val fast = if (took in 1..300) (e.x - (grabX - Math.copySign(slop * 3f, -(s?.way ?: 0).toFloat()))) * 1000 / took else speed.xVelocity
+                val v = -(s?.way ?: 0) * fast
+                s?.go(e.actionMasked == MotionEvent.ACTION_UP && (v > dp(300) || v > -dp(300) && s.at > .33f))
+            }
+        }
     }
     private fun listTop() = IntArray(2).also { list.getLocationOnScreen(it) }[1]
     private var vt: android.view.VelocityTracker? = null
 
     override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+        time(e)
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                downX = e.rawX; downY = e.rawY; pulling = false
+                downX = e.rawX; downY = e.rawY; pulling = false; grabbed = false
                 edge = starts.isNotEmpty() && e.x > width - dp(30) && listBox().let { e.y > it.top && e.y < it.bottom }
             }
             MotionEvent.ACTION_MOVE -> {
@@ -934,7 +985,9 @@ class DrawerView(
             else if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) endBrush()
             return true
         }
+        if (e.actionMasked != MotionEvent.ACTION_DOWN) time(e)
         val raw = MotionEvent.obtain(e).apply { setLocation(e.rawX, e.rawY) }
+        if (grabbed) { drag(raw); raw.recycle(); return true }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> { downY = e.rawY; pulling = true }
             MotionEvent.ACTION_MOVE -> if (pulling && thumb && e.rawY - downY < slop && sideways(e.rawX - downX, e.rawY - downY)) pulling = false

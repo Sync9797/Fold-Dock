@@ -58,6 +58,7 @@ pop-up window (drop in the middle).
 | `Resize.kt` | The sliders shown under the home screen while it is resized |
 | `Glass.kt` | Samsung's own blur, where the phone has it |
 | `FoldGlass.kt` | Experiment: the screen as frosted glass while folding, in a service of its own |
+| `SectionSlide.kt` | One section of the app list sliding out while the next slides in |
 | `Hinge.kt` | How far the phone is open, from the public sensor, the gyroscope, the compass and, through Shizuku, the system log and the list of sensor readings |
 | `DeskClock.kt` | The desk clock, its quick settings button, and opening it when the phone is put down half open |
 | `DeskFace.kt` | The styles of the desk clock |

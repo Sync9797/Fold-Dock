@@ -1,3 +1,8 @@
+## 0.35
+- App list: sections now slide. Swipe sideways and the next section follows your finger, or let go early to go back. Tapping a section slides to it
+- Three apps from the taskbar: with two apps side by side on the inner screen, drag a third out of the taskbar and drop it on the top or bottom of either one. The middle replaces that app. This needs Three apps side by side set up under Settings, Setup
+- Fixed: a sideways swipe on the folders in the app list now changes the section too
+
 ## 0.34
 - Dynamic Glass on the cover screen now starts while you open the phone from shut, not only while you close it. It goes by the motion sensor, and by the compass if your phone's magnets show up there, which it learns over your first few folds
 - Dynamic Glass also works on the lock screen

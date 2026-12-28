@@ -269,13 +269,16 @@ object Panes {
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
     private var busy = false
     // One UI's sides of the screen, added together for a corner.
-    private const val LEFT = 8; private const val RIGHT = 32; private const val BOTTOM = 64
+    const val LEFT = 8; const val TOP = 16; const val RIGHT = 32; const val BOTTOM = 64
 
     fun ready(c: Context) = needs.all { c.checkSelfPermission(it) == android.content.pm.PackageManager.PERMISSION_GRANTED }
 
     /** The command takes package names and crashes on a bad one, so only apps that open the usual way will do. */
-    fun can(c: Context, l: List<AppInfo>) = samsung && ready(c) && l.size in 2..3 && l.distinctBy { it.pkg }.size == l.size &&
-        l.all { it.user == android.os.Process.myUserHandle() && it.pkg.matches(Regex("[A-Za-z0-9_.]+")) && c.packageManager.getLaunchIntentForPackage(it.pkg)?.component == it.component }
+    fun can(c: Context, l: List<AppInfo>) = samsung && ready(c) && l.size in 2..3 && l.distinctBy { it.pkg }.size == l.size && l.all { plain(c, it) }
+    /** Whether [a] can be added to two apps that are on screen. */
+    fun joins(c: Context, a: AppInfo) = samsung && ready(c) && plain(c, a)
+    private fun plain(c: Context, it: AppInfo) =
+        it.user == android.os.Process.myUserHandle() && it.pkg.matches(Regex("[A-Za-z0-9_.]+")) && c.packageManager.getLaunchIntentForPackage(it.pkg)?.component == it.component
 
     /** Opens the first three of [l] in panes, and a fourth over them. */
     fun open(c: Context, l: List<AppInfo>, way: String) {
@@ -359,6 +362,13 @@ object Panes {
             android.util.Log.d("FoldDock", "panes third missing, try $n")
         }
         return true
+    }
+
+    /** Adds [a] to the two apps on screen, in the corner [at]. [then] gets false if the phone wouldn't. */
+    fun add(a: AppInfo, at: Int, then: (Boolean) -> Unit) {
+        if (busy) return
+        busy = true
+        kotlin.concurrent.thread { val ok = third(a.pkg, at, true) != false; main.post { busy = false; then(ok) } }
     }
 
     /** An app on screen: the packages of its screens, front one first, where it is, and whether it is part of a split. */

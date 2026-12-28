@@ -277,12 +277,14 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
     /** Checks for splits opened some other way, where the phone has been set up to tell. */
     private fun look(wait: Long) { if (Panes.ready(this)) { main.removeCallbacks(lookNow); main.postDelayed(lookNow, wait) } }
 
+    /** An app may be showing a page of another, such as a sign-in. The one it all began with is what was opened. */
+    private fun appOf(p: Panes.Pane) = p.all.reversed().firstNotNullOfOrNull { Apps.byPackage(it) }
+
     private fun seen(panes: List<Panes.Pane>) {
         // Still on its way into one.
         if (panes.any { it.pkg == packageName }) return
         val was = split
-        // An app may be showing a page of another, such as a sign-in. The one it all began with is what was opened.
-        val here = panes.mapNotNull { p -> p.all.reversed().firstNotNullOfOrNull { Apps.byPackage(it) }?.let { it to p } }.distinctBy { it.first.key }
+        val here = panes.mapNotNull { p -> appOf(p)?.let { it to p } }.distinctBy { it.first.key }
         val apps = here.map { it.first }
         if (apps.size < 2 || HomeActivity.visible) {
             // Not seeing a split that was just opened from here says more about the looking.
@@ -671,6 +673,14 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         else if (first) Apps.launchSplit(this, a, now) else Apps.launchSplit(this, now, a)
     }
 
+    /** Adds [a] to the [two] apps on screen, sharing one's half with it. What came of it is read from the screen after. */
+    private fun join(two: List<AppInfo>?, a: AppInfo, at: Int) {
+        if (two != null && split?.let { ThreeRow.isRow(Pairs.item(it)) } == true)
+            endRow(Item(Item.PAIR, apps = two.map { it.key }.toMutableList()).apply { way = "columns" })
+        Usage.count(this, a)
+        Panes.add(a, at) { ok -> if (ok) look(800) else Apps.launchPopup(this, a) }
+    }
+
     private fun togglePin(a: AppInfo) {
         val l = Layout(ctx)
         val old = (l.dockItems + l.bar(Item.DOCK2)).firstOrNull { it.key == a.key }
@@ -697,6 +707,8 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         val slop = ViewConfiguration.get(ctx).scaledTouchSlop
         var x = Float.NaN; var y = 0f
         var zones: DropZones? = null
+        // The two apps side by side that this one can join, from left to right.
+        var beside: List<AppInfo>? = null
         v.setOnTouchListener { _, e ->
             when (e.actionMasked) {
                 MotionEvent.ACTION_MOVE -> {
@@ -712,6 +724,13 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
                         lp.title = "FoldDock drop areas"
                         if (runCatching { wm.addView(z, lp) }.isSuccess) {
                             zones = z; dropZones = z
+                            if (ctx.isInner && Panes.joins(this, a)) runCatching { looker.execute {
+                                val l = Panes.now()?.filter { it.split }?.let { Panes.shape(it) }?.takeIf { it.first.size == 2 && it.second == "columns" }?.first
+                                main.post {
+                                    val apps = l?.mapNotNull { appOf(it) }
+                                    if (dropZones === z && apps?.size == 2 && a.key !in apps.map { it.key }) { beside = apps; z.cut = l[1].at.left }
+                                }
+                            } }
                             if (panel != null) window()?.alpha = 0f
                             else { v.alpha = 0.3f; menu?.visibility = View.INVISIBLE }
                             v.performHapticFeedback(HapticFeedbackConstants.DRAG_START)
@@ -730,8 +749,12 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
                         main.post {
                             dropZonesGone(); hideBar(); hidePanel()
                             when (where) {
-                                DropZones.FIRST -> split(a, true)
-                                DropZones.SECOND -> split(a, false)
+                                DropZones.FIRST -> beside?.let { Apps.launchSplit(this, a, it[1]) } ?: split(a, true)
+                                DropZones.SECOND -> beside?.let { Apps.launchSplit(this, it[0], a) } ?: split(a, false)
+                                DropZones.LEFT_TOP -> join(beside, a, Panes.LEFT + Panes.TOP)
+                                DropZones.LEFT_BOTTOM -> join(beside, a, Panes.LEFT + Panes.BOTTOM)
+                                DropZones.RIGHT_TOP -> join(beside, a, Panes.RIGHT + Panes.TOP)
+                                DropZones.RIGHT_BOTTOM -> join(beside, a, Panes.RIGHT + Panes.BOTTOM)
                                 DropZones.POPUP -> Apps.launchPopup(this, a, dx, dy)
                             }
                         }
