@@ -162,10 +162,10 @@ class HomeActivity : Activity() {
     override fun onStop() { super.onStop(); started = false; forget(); AutoBackup.maybe(this); Pins.sweep(this); endResize(); Widgets.leave(this, this); closeDrawer(false); closeEdit()
         Prefs.of(this).unregisterOnSharedPreferenceChangeListener(onPrefs); main.removeCallbacks(sync) }
     private val stand by lazy { DeskStand(this) }
-    override fun onUserInteraction() { super.onUserInteraction(); stand.touched() }
+    override fun onUserInteraction() { super.onUserInteraction(); DeskStand.touched() }
     override fun onResume() {
         super.onResume()
-        dots.wake(); stand.start()
+        dots.wake(); if (TaskbarService.instance == null) stand.start()
         visible = true; covered = drawerOpen || edit != null; Apps.start(this); TaskbarService.instance?.homeChanged()
         catchUp()
         if (Widgets.borrowed) { Widgets.borrowed = false; renderBar() }

@@ -77,6 +77,7 @@ class DeskActivity : Activity() {
         super.onCreate(b)
         byStand = intent.getBooleanExtra("stand", false)
         setShowWhenLocked(true)
+        if (byStand) setTurnScreenOn(true)
         window.setDecorFitsSystemWindows(false)
         build()
         val p = Prefs.of(this)
@@ -224,7 +225,8 @@ class DeskActivity : Activity() {
             val v = e.values[0]; val from = was
             was = v
             // Shut, it mustn't stay on in a pocket. Opened flat, someone is about to use it.
-            if (from > SHUT && v <= SHUT || byStand && v >= FLAT) leave()
+            // The first reading can be an old one, so only a change counts.
+            if (from > SHUT && v <= SHUT || byStand && from in 0f..FLAT && v >= FLAT) leave()
         }
     }
 
@@ -286,7 +288,9 @@ class DeskActivity : Activity() {
         private var live: DeskActivity? = null
 
         fun intent(c: Context, stand: Boolean = false): Intent = Intent(c, DeskActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra("stand", stand)
-        fun show(c: Context, stand: Boolean = false) { runCatching { c.startActivity(intent(c, stand)) } }
+        fun show(c: Context, stand: Boolean = false) {
+            runCatching { c.startActivity(intent(c, stand)) }.onFailure { android.util.Log.w("FoldDock", "clock", it); android.widget.Toast.makeText(c, "The clock couldn't open: ${it.message}", android.widget.Toast.LENGTH_LONG).show() }
+        }
         fun hide() { live?.leave() }
     }
 }
@@ -342,50 +346,82 @@ class ClockTile : TileService() {
     }
 }
 
-/** Opens the clock when the phone is put down half open on the home screen. Listens only while that is on screen. */
-class DeskStand(private val a: Activity) : SensorEventListener {
-    private val sensors = a.getSystemService(SensorManager::class.java)
+/**
+ * Opens the clock when the phone stands half open, on the home or lock screen, on either screen: like a laptop, a tent, or lying
+ * with the cover raised. The taskbar's service runs it, or the home screen as long as that isn't on.
+ */
+class DeskStand(private val c: Context) : SensorEventListener {
+    private val sensors = c.getSystemService(SensorManager::class.java)
     private val main = Handler(Looper.getMainLooper())
-    private var on = false; private var half = false
-    /** When it was last seen moving. In a hand, a phone is never quite still. */
-    private var moved = 0L
+    private var on = false; private var half = false; private var last = -1f
+    private var awake: PowerManager.WakeLock? = null
 
+    /** Starts or stops, going by the setting. */
+    fun sync() { if (Prefs.of(c).getBoolean(KEY, false)) start() else stop() }
     fun start() {
-        if (on || !Prefs.of(a).getBoolean(KEY, false)) return
+        if (on || !Prefs.of(c).getBoolean(KEY, false)) return
         val h = sensors.getDefaultSensor(Sensor.TYPE_HINGE_ANGLE) ?: return
         on = true; half = false
         sensors.registerListener(this, h, SensorManager.SENSOR_DELAY_NORMAL, main)
     }
-    fun stop() { on = false; half = false; sensors.unregisterListener(this); main.removeCallbacks(check) }
-
-    /** Something was touched, so it isn't just standing there. */
-    fun touched() { moved = SystemClock.uptimeMillis() }
+    fun stop() { on = false; half = false; sensors.unregisterListener(this); main.removeCallbacks(check); free() }
+    private fun free() { awake?.let { if (it.isHeld) it.release() }; awake = null }
 
     override fun onAccuracyChanged(s: Sensor?, n: Int) {}
     override fun onSensorChanged(e: SensorEvent) {
-        if (e.sensor.type == Sensor.TYPE_GYROSCOPE) { if (e.values.any { abs(it) > 0.06f }) moved = SystemClock.uptimeMillis(); return }
-        val now = e.values[0] in 60f..130f
+        if (e.sensor.type == Sensor.TYPE_GYROSCOPE) { if (e.values.any { abs(it) > 0.35f }) moved = SystemClock.uptimeMillis(); return }
+        val v = e.values[0]; val now = v in 40f..140f
+        if (v != last) { last = v; say("hinge ${v.toInt()}°") }
         if (!now) done = false
         if (now == half) return
         half = now; main.removeCallbacks(check)
         val gyro = sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
-        if (now) { moved = SystemClock.uptimeMillis(); gyro?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL, main) }; main.postDelayed(check, STILL) }
-        else gyro?.let { sensors.unregisterListener(this, it) }
+        if (!now) { gyro?.let { sensors.unregisterListener(this, it) }; free(); return }
+        moved = SystemClock.uptimeMillis()
+        gyro?.let { sensors.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL, main) }
+        // With the screen off, the phone would fall asleep before the time is up.
+        if (!lit()) runCatching { awake = c.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "FoldDock:clock").apply { acquire(6000) } }
+        main.postDelayed(check, STILL)
+    }
+    private fun lit() = c.getSystemService(PowerManager::class.java).isInteractive
+    /** Null where it may open, or else why not. Never over an app, which may well be read half open. */
+    private fun busy(): String? = when {
+        DeskActivity.open -> "open already"
+        !lit() || HomeActivity.visible || TaskbarService.instance?.atHome == true -> null
+        c.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked -> null
+        else -> "an app is open"
     }
     private val check: Runnable = object : Runnable {
         override fun run() {
             if (!on || !half || done) return
             val left = moved + STILL - SystemClock.uptimeMillis()
             if (left > 0) { main.postDelayed(this, left); return }
+            val no = busy()
+            // Going home later on will do as well.
+            if (no != null) { say("waits, $no"); if (lit()) main.postDelayed(this, 1500); return }
             done = true
-            DeskActivity.show(a, true)
+            say("opens" + if (lit()) "" else ", screen was off")
+            DeskActivity.show(c, true); free()
         }
+    }
+
+    /** For the settings, to find out why it doesn't open on some phone. */
+    private fun say(s: String) {
+        if (story.lastOrNull()?.endsWith(s) == true) return
+        if (story.size >= 6) story.removeFirst()
+        story += DateFormat.format("HH:mm:ss", System.currentTimeMillis()).toString() + " " + (if (c.isInner) "inner" else "cover") + ", " + s
+        android.util.Log.d("FoldDock", "stand $s")
     }
 
     companion object {
         const val KEY = "desk_stand"
-        private const val STILL = 3500L
+        private const val STILL = 2500L
         /** It has opened for this time of standing. Closed by hand, it stays closed until the phone moves again. */
         private var done = false
+        /** When it was last moved about or touched. A hand that holds it steady will do, as it is never quite still. */
+        private var moved = 0L
+        private val story = ArrayDeque<String>()
+        fun story() = story.joinToString("\n")
+        fun touched() { moved = SystemClock.uptimeMillis() }
     }
 }

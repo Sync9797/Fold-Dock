@@ -37,17 +37,17 @@ object Pairs {
      * The ways [n] apps can open. Only Samsung phones let a launcher say which way to split, and only two apps can be
      * split without the setup in [Panes]. Pop-ups go exactly where told.
      */
-    fun ways(n: Int): Map<String, String> {
+    fun ways(c: Context, n: Int): Map<String, String> {
         val more = when (n) { 2 -> ""; 3 -> ", one floating"; else -> ", two floating" }
         val m = linkedMapOf("" to "Split screen, phone decides$more", "columns" to "Split left and right$more", "rows" to "Split top and bottom$more")
         if (n > 2) { val last = if (n > 3) ", one floating" else ""
-            if (n == 3) m[ThreeRow.WAY] = "Two at a time, the third as a tab"
+            if (n == 3 && ThreeRow.on(c)) m[ThreeRow.WAY] = "Two at a time, the third as a tab"
             m["three"] = "Three across$last"; m["left"] = "One left, two right$last"; m["right"] = "Two left, one right$last" }
         if (n < 4) { m["beside"] = "Pop-ups, left to right"; m["above"] = "Pop-ups, top to bottom" } else m["grid"] = "Pop-ups, two by two"
         return m
     }
-    /** How [i] opens. Losing an app can leave it with a way that no longer fits. */
-    private fun way(i: Item) = i.way.takeIf { it in ways(i.apps.size) } ?: ""
+    /** How [n] apps set to open [way] do so now. Losing an app can leave a pair with a way that no longer fits, and with the tab off it's Samsung's three-way split. */
+    private fun way(c: Context, way: String, n: Int) = ways(c, n).let { if (way in it) way else if (way == ThreeRow.WAY && "three" in it) "three" else "" }
 
     /** Where each of [n] apps goes. [inner] is for the wide screen. */
     fun places(way: String, n: Int, inner: Boolean): List<Place> {
@@ -116,7 +116,7 @@ object Pairs {
         p.color = Palette(c).raised; p.alpha = 215
         if (tile) cv.drawRoundRect(1f, 1f, s - 1f, s - 1f, s * 0.32f, s * 0.32f, p)
         p.alpha = 255
-        val w = way(i); val row = w == ThreeRow.WAY && i.apps.size == 3
+        val w = way(c, i.way, i.apps.size); val row = w == ThreeRow.WAY && i.apps.size == 3
         val m = s * if (row) 0.3f else 0.42f; val near = s * 0.07f; val far = s - near - m; val mid = (s - m) / 2
         val l = i.apps.mapNotNull { Apps[it] }.take(MOST)
         val spots = when {
@@ -135,7 +135,7 @@ object Pairs {
     fun open(c: Context, i: Item) {
         val l = i.apps.mapNotNull { Apps[it] }.take(MOST)
         if (l.size < 2) { l.firstOrNull()?.let { Apps.launch(c, it) }; return }
-        val w = i.way.takeIf { it in ways(l.size) } ?: ""
+        val w = way(c, i.way, l.size)
         when {
             w == "beside" || w == "above" || w == "grid" -> Apps.launchPopups(c, l, places(w, l.size, c.isInner))
             w == ThreeRow.WAY && c.isInner -> ThreeRow.open(c, i)
@@ -190,7 +190,7 @@ object Pairs {
     @SuppressLint("SetTextI18n")
     fun edit(a: Activity, i: Item, new: Boolean, then: () -> Unit) {
         val pal = Palette(a)
-        val apps = i.apps.toMutableList(); var way = way(i); var chosen = -1
+        val apps = i.apps.toMutableList(); var way = way(a, i.way, i.apps.size); var chosen = -1
         fun text(s: String, size: Float, color: Int) = TextView(a).apply { text = s; textSize = size; setTextColor(color) }
         fun button(s: String, go: () -> Unit) = text(s, 15f, pal.accent).apply { gravity = Gravity.CENTER; setPadding(a.dp(14), a.dp(12), a.dp(14), a.dp(12)); setOnClickListener { go() } }
         val name = EditText(a).apply { setText(i.title); isSingleLine = true; contentDescription = "Name"; inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_FLAG_CAP_WORDS }
@@ -210,7 +210,7 @@ object Pairs {
         val drop = button("Remove") { if (chosen >= 0 && apps.size > 2) apps.removeAt(chosen); chosen = -1; draw() }
         var shown = 0
         draw = {
-            val can = ways(apps.size); if (way !in can) way = ""
+            val can = ways(a, apps.size); if (way !in can) way = ""
             picture.show(apps, way, chosen)
             hint.text = if (chosen < 0) "Tap two apps to swap them" else "Now tap the app to swap ${Apps[apps[chosen]]?.label} with"
             add.visibility = if (apps.size < MOST) View.VISIBLE else View.GONE
@@ -397,6 +397,10 @@ object Panes {
         }
         return l
     }
+
+    /** The app that is in use, or the launcher when that or its recent apps are up. Null when the phone won't say. */
+    fun front(): String? = dumpsys("activity", "activities")?.let { resumed.find(it) }?.groupValues?.get(1)
+    private val resumed = Regex("""ResumedActivity[:=] ?ActivityRecord\{\S+ \S+ ([^/\s]+)/""")
 
     /** The parts of a split in the order [Pairs.places] has them, and which of [Pairs.ways] it is. */
     fun shape(l: List<Pane>): Pair<List<Pane>, String> {

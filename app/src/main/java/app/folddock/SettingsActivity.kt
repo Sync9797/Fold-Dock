@@ -72,9 +72,10 @@ class SettingsActivity : Activity() {
         Page("dots", "Notifications", "Dots on app icons", R.drawable.set_bell, ::dotsPage),
         Page("privacy", "Privacy and data", "Hidden apps, and what FoldDock can see", R.drawable.set_lock, ::privacyPage),
         Page("backup", "Backup", "Save or bring back your settings, layouts and sections", R.drawable.set_backup, ::backupPage),
-        Page("lab", "Experimental", "Dynamic Glass and the desk clock", R.drawable.set_lab, ::labPage),
+        Page("lab", "Experimental", "Dynamic Glass, desk clock, third app", R.drawable.set_lab, ::labPage),
         Page("glass", "Dynamic Glass", "The screen turns to frosted glass while you fold", R.drawable.set_glass, ::glassPage),
         Page("clock", "Desk clock", "For a phone standing half open, with a quick settings button", R.drawable.pick_clock, ::clockPage),
+        Page("third", "Third app", "A tab at the edge that swaps a third app into split screen", R.drawable.act_pair, ::thirdPage),
         Page("setup", "Setup", "Default home app and permissions", R.drawable.set_info, ::setupPage),
         Page("updates", "Updates", "Get new versions of FoldDock", R.drawable.act_update, ::updatesPage),
     )
@@ -141,7 +142,7 @@ class SettingsActivity : Activity() {
 
     // ---- Moving between pages --------------------------------------------------------------
 
-    private fun parent(id: String) = when { id.startsWith("section:") -> "sections"; id == "hidden" -> "privacy"; id == "glass" || id == "clock" -> "lab"; else -> "" }
+    private fun parent(id: String) = when { id.startsWith("section:") -> "sections"; id == "hidden" -> "privacy"; id == "glass" || id == "clock" || id == "third" -> "lab"; else -> "" }
 
     private fun open(id: String) { at = id; fill(); scroll.scrollTo(0, 0) }
 
@@ -611,6 +612,18 @@ class SettingsActivity : Activity() {
         }
     }
 
+    private fun thirdPage() {
+        newCard()
+        toggle("Third app", ThreeRow.KEY, true, "Two apps are side by side on the inner screen, and a third waits as a tab at the right edge. Turn this off to go back to Samsung's own split screen") { TaskbarService.instance?.homeChanged(); fill() }
+        if (ThreeRow.on(this)) {
+            row("Add one", "With two apps side by side, hold another in the taskbar and tap Third app", null)
+            row("As a pair", "Hold a pair of three apps on the home screen, tap Change pair, and choose Two at a time, the third as a tab", null)
+        } else {
+            row("Pairs of three", "The ones set to use the tab open as Samsung's three-way split instead. They use the tab again when you turn this back on", null)
+            if (Panes.samsung) step("Three apps side by side", "Samsung's three-way split needs a one-time setup, with Shizuku or a computer. Without it, two are split and the third floats", Panes.ready(this)) { Panes.explain(this) { fill() } }
+        }
+    }
+
     private fun clockPage() {
         newCard()
         row("Show the clock", "Stand the phone half open. Touch the clock for its close button", text("Open", 15f, pal.accent)).setOnClickListener { DeskActivity.show(this) }
@@ -625,7 +638,8 @@ class SettingsActivity : Activity() {
             }.onFailure { say("Edit your quick settings and drag Desk clock in") }
         }
         if (getSystemService(android.hardware.SensorManager::class.java).getDefaultSensor(android.hardware.Sensor.TYPE_HINGE_ANGLE) != null)
-            toggle("Open by itself", DeskStand.KEY, false, "When you put the phone down half open on the FoldDock home screen. It closes when you open the phone flat")
+            toggle("Open by itself", DeskStand.KEY, false, "Leave the phone half open for about 3 seconds, on the home or lock screen: like a laptop, as a tent, or lying down with one half raised. It closes when you open it flat or shut it. Dynamic Glass then stays off the cover screen") { fill() }
+        if (Prefs.of(this).getBoolean(DeskStand.KEY, false)) row("What it last saw", DeskStand.story().ifEmpty { "Nothing yet. Fold the phone half open, then look here again" }, null)
         head("Look")
         toggle("Seconds", "desk_seconds", false)
         toggle("Own brightness", "desk_own", false, "Off uses your phone's brightness") { box.post { fill() } }
@@ -637,7 +651,7 @@ class SettingsActivity : Activity() {
 
     /** Each experiment has a page of its own. */
     private fun labPage() {
-        for (id in listOf("glass", "clock")) pages.first { it.id == id }.let { p -> newCard(); link(p.name, p.sub, p.icon) { open(p.id) } }
+        for (id in listOf("glass", "clock", "third")) pages.first { it.id == id }.let { p -> newCard(); link(p.name, p.sub, p.icon) { open(p.id) } }
     }
 
     private fun glassPage() {

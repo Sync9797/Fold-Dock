@@ -203,11 +203,15 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     /** How frosted the glass is, from 0 to 1. */
     private fun amount(angle: Float): Float = if (angle.isNaN()) 0f else if (inner) ((174 - angle) / (174 - 85)).coerceIn(0f, 1f) else ((angle - 8) / (80 - 8)).coerceIn(0f, 1f)
 
+    /** The desk clock is there, or the cover screen is where it opens by itself. The glass would be in its way. */
+    private fun clock() = play == 0L && (DeskActivity.open || !inner && Prefs.of(this).getBoolean(DeskStand.KEY, false))
+
     private fun moving() { if (pane == null && play == 0L) begin() }
 
     /** Takes a picture and puts the glass over it. */
     private fun begin() {
         val h = hinge ?: return
+        if (clock()) return
         val now = SystemClock.uptimeMillis()
         if (now - asked < GAP) return
         if (locked()) { Log.d(TAG, "glass waits, locked"); return }
@@ -278,6 +282,7 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     @SuppressLint("RtlHardcoded")
     private fun show(s: Shot) {
         clear()
+        if (clock()) return
         val v = runCatching { Pane(ctx, s) }.onFailure { Log.w(TAG, "glass", it) }.getOrNull() ?: return
         val lp = LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT, LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             LayoutParams.FLAG_NOT_FOCUSABLE or LayoutParams.FLAG_NOT_TOUCHABLE or LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH or LayoutParams.FLAG_LAYOUT_IN_SCREEN or LayoutParams.FLAG_LAYOUT_NO_LIMITS or LayoutParams.FLAG_HARDWARE_ACCELERATED,
@@ -356,9 +361,9 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
             // Eases in, unless this screen has only just come on.
             part = if (born - opened < 60) 1f else ((t - born) / 140f).coerceIn(0f, 1f)
             now = a * part
-            // Held half open it stays, until the phone is used that way: touched, left like that for a while, or a desk clock.
+            // Held half open it stays, until the phone is used that way: touched, left like that for a while, or a desk clock, which the glass would cover.
             val held = t - maxOf(hinge?.moved ?: 0, born)
-            val still = play == 0L && (touched || held > 20_000 || DeskActivity.open && held > 600)
+            val still = play == 0L && (touched || held > 20_000 || DeskActivity.open)
             if (still) { if (rest == 0L) rest = t } else rest = 0
             seen = if (rest == 0L) (seen + 0.1f).coerceAtMost(1f) else (1 - (t - rest) / 350f).coerceIn(0f, 1f)
             if (abs(now - drew) > 0.0008f || rest > 0 || seen < 1f) { drew = now; invalidate() }

@@ -72,10 +72,12 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         })
         Prefs.of(this).registerOnSharedPreferenceChangeListener(this)
         rebuild()
+        stand.sync()
     }
 
     override fun onDestroy() {
         if (instance === this) instance = null
+        stand.stop()
         Apps.unobserve(onApps)
         runCatching { unregisterReceiver(screen) }
         Prefs.of(this).unregisterOnSharedPreferenceChangeListener(this)
@@ -95,6 +97,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
 
     override fun onInterrupt() {}
     override fun onSharedPreferenceChanged(p: SharedPreferences?, k: String?) {
+        if (k == DeskStand.KEY) stand.sync()
         if (k == null || k.startsWith("strip") || k.startsWith("taskbar") || k == "theme" || k.startsWith("bar_")) rebuild()
     }
 
@@ -114,6 +117,8 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
 
     /** Another launcher's home screen is in front. */
     private var onHome = false
+    val atHome get() = onHome
+    private val stand by lazy { DeskStand(this) }
     /** The last window to open was that launcher's. */
     private var homeLast = false
 
@@ -157,6 +162,8 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
                 // Recents is slow to come and go when it hasn't been used for a while.
                 main.postDelayed(settle, if (backAt > 0 && SystemClock.uptimeMillis() - backAt < WARM_MS) SETTLE_MS else SLOW_SETTLE_MS) }
             // The system launcher also reports bare helper windows, some time after a swipe home. Only a real screen counts.
+            // One that comes late, after the swipe has already ended back in the app.
+            else if (bar != null && justBack()) homeLast = false
             else if (!cls.startsWith("android.")) { hideBar(); if (pkg == homeNow() && !cls.contains("Recents")) setHome(true) }
         } else if (HomeActivity.visible && cls.startsWith("android.")) {
             // A helper window of an app that is closing. Nobody went back to it.
@@ -165,7 +172,8 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
             // and may name a helper window that has since closed.
             val back = SystemClock.uptimeMillis() < armedUntil
             if (back) { backAt = SystemClock.uptimeMillis(); main.removeCallbacks(settle); armedUntil = 0; if (bar == null) showBar() else touchTimer() }
-            else if (front != null && pkg != front) { cancelPending(); hideBar() }
+            // In split screen, the other app can report itself right after the first. Nobody went anywhere.
+            else if (front != null && pkg != front && !justBack() && split?.let { packages(it) }.let { it == null || pkg !in it || front !in it }) { cancelPending(); hideBar() }
             val was = muted(); val new = pkg != front
             front = pkg; homeLast = false; setHome(false)
             if (muted() != was) homeChanged()
@@ -223,7 +231,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
     private fun row() {
         if (!::wm.isInitialized) return
         val i = split?.let { Pairs.item(it) }?.takeIf { ThreeRow.isRow(it) }
-        if (i == null || !ctx.isInner || HomeActivity.visible || DeskActivity.open || onHome || locked || i.apps.any { Apps[it] == null }) { dropTab(); return }
+        if (i == null || !ThreeRow.on(this) || !ctx.isInner || HomeActivity.visible || DeskActivity.open || onHome || locked || i.apps.any { Apps[it] == null }) { dropTab(); return }
         val now = tab
         if (now != null && now.item.apps == i.apps) return
         dropTab()
@@ -255,7 +263,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         dropTab()
     }
     /** The two apps on screen, if a third can join them. */
-    private fun two() = split?.takeIf { ctx.isInner }?.let { Pairs.item(it) }?.takeIf { it.apps.size == 2 && it.way !in setOf("rows", "beside", "above") }
+    private fun two() = split?.takeIf { ctx.isInner && ThreeRow.on(this) }?.let { Pairs.item(it) }?.takeIf { it.apps.size == 2 && it.way !in setOf("rows", "beside", "above") }
     private fun joinRow(i: Item, a: AppInfo) {
         enter(Pairs.key(Item(Item.PAIR, apps = (i.apps + a.key).toMutableList()).apply { way = ThreeRow.WAY }))
         row()
@@ -373,7 +381,7 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
                         v.performHapticFeedback(HapticFeedbackConstants.GESTURE_START)
                         showBar()
                         // The launcher can report itself before this cancel arrives, with nothing afterwards to hide the bar.
-                        if (!onHome) main.postDelayed({ if (homeLast && !onHome) { settle.run(); setHome(true) } }, 900)
+                        if (!onHome) main.postDelayed({ if (homeLast && !onHome) { ended(); setHome(true) } }, 900)
                     }
                 }
             }
@@ -389,8 +397,25 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
     private var dismissedAt = 0L
     /** True when this touch is also what closed an open taskbar. */
     private fun again() = SystemClock.uptimeMillis() - dismissedAt < 1500
+    private fun justBack() = backAt > 0 && SystemClock.uptimeMillis() - backAt < 1500
     /** The swipe ended in recents, not back in the app. */
-    private val settle = Runnable { armedUntil = 0; hideBar() }
+    private fun ended() { armedUntil = 0; hideBar() }
+    /**
+     * No app has said that it is back. After recents that's right, but apps in split screen often don't say so, so look at what
+     * is in front. Where the phone won't tell, a split gets the benefit of the doubt: a touch closes the bar anyway.
+     */
+    private val settle: Runnable = Runnable {
+        val swipe = armedUntil
+        fun decide(app: Boolean) {
+            // The swipe was settled some other way by now.
+            if (instance !== this || armedUntil != swipe) return
+            Log.d(TAG, "nobody came back, app in front=$app split=${split != null}")
+            if (app) { armedUntil = 0; backAt = SystemClock.uptimeMillis(); touchTimer() } else ended()
+        }
+        val guess = split != null
+        if (!Panes.ready(this)) decide(guess)
+        else runCatching { looker.execute { val p = Panes.front(); main.post { decide(if (p == null) guess else p !in homes && p != packageName) } } }.onFailure { decide(guess) }
+    }
     private fun cancelPending() { armedUntil = 0; main.removeCallbacks(settle) }
 
     /** Hands taps back to the app underneath, so its bottom row of buttons still works. */

@@ -1,3 +1,9 @@
+## 0.32
+- Third app, the tab that swaps a third app into split screen, has its own page under Settings, Experimental. Turn it off there to go back to Samsung's own split screen: the tab and its menu entry are gone, and pairs that used it open as Samsung's three-way split
+- Fixed: in split screen, the taskbar could disappear by itself right after you swiped it up
+- Desk clock: opening by itself now also works from the lock screen, with the screen off, on the cover screen and while you hold the phone. Its page shows what it last saw, in case it still stays away on your phone
+- Dynamic Glass no longer covers the clock. With the clock set to open by itself, the glass only shows on the inner screen
+
 ## 0.31
 - Settings, Experimental now has a page for each experiment: Dynamic Glass, which is the new name of the folding glass, and the new Desk clock
 - Desk clock: stand the phone half open, with the time and date on one half, and your next alarm, battery and music buttons on the other. Open it from its page, with a gesture, or with a button in your quick settings panel, which also closes it. It can open by itself when you put the phone down half open on the home screen. That is off until you turn it on

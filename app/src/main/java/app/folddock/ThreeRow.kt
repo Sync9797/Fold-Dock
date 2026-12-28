@@ -25,6 +25,8 @@ import kotlin.math.abs
  */
 object ThreeRow {
     const val WAY = "row"
+    const val KEY = "third_app"
+    fun on(c: Context) = Prefs.of(c).getBoolean(KEY, true)
     fun isRow(i: Item) = i.way == WAY && i.apps.size == 3
 
     /** [i]'s first two apps split, and the third waiting. */
