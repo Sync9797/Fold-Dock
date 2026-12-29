@@ -55,7 +55,7 @@ class SettingsActivity : Activity() {
     private var at = ""
     private var unlocked = false
     private val onBack = OnBackInvokedCallback { if (at == "") sheet.close() else open(parent(at)) }
-    private val onApps: () -> Unit = { if (Apps.dotsOnly) Unit else if (at == "sections" || at.startsWith("section:") || at == "hidden") fill() else if (at == "icons") preview() else if (at == "barapps") fill() }
+    private val onApps: () -> Unit = { if (Apps.dotsOnly) Unit else if (at == "sections" || at.startsWith("section:") || at == "hidden") fill() else if (at == "icons") { preview(); packSub?.text = packState() } else if (at == "barapps") fill() }
 
     private val pages = listOf(
         Page("home", "Home screen", "Grid, dock, widget stacks, mirroring, lock layout", R.drawable.set_home, ::homePage),
@@ -502,15 +502,25 @@ class SettingsActivity : Activity() {
         pane.addView(row, LinearLayout.LayoutParams(-1, -2))
     }
 
+    /** The line under Icon pack, which follows the drawing. */
+    private var packSub: TextView? = null
+    private fun packState(packs: Map<String, String> = IconPack.installed(this)): String {
+        val now = Prefs.of(this).getString("icon_pack", "")!!
+        return if (now.isEmpty()) "None" else packs[now]?.let { n -> n + (if (Apps.drawing) "\nDrawing your icons…" else Apps.packSays?.let { "\n$it" } ?: "") } ?: "Not installed"
+    }
+
     private fun packRow() {
         val p = Prefs.of(this)
-        val packs = IconPack.installed(this)
         val now = p.getString("icon_pack", "")!!
         fun face(pkg: String) = runCatching { packageManager.getApplicationIcon(pkg) }.getOrNull()
         val start = if (now.isEmpty()) null else ImageView(this).apply {
             setImageDrawable(face(now)); layoutParams = LinearLayout.LayoutParams(dp(42), dp(42)).apply { marginEnd = dp(16) }
         }
-        row("Icon pack", if (now.isEmpty()) "None" else packs[now] ?: "Not installed", text("Change", 15f, pal.accent), start).setOnClickListener {
+        val row = row("Icon pack", packState(), text("Change", 15f, pal.accent), start)
+        packSub = (0 until row.childCount).firstNotNullOfOrNull { row.getChildAt(it) as? LinearLayout }?.getChildAt(1) as? TextView
+        row.setOnClickListener {
+            // Asked now, as one may have been installed since the page was drawn.
+            val packs = IconPack.installed(this)
             val keys = listOf("") + packs.keys
             val list = object : android.widget.ArrayAdapter<String>(this, android.R.layout.select_dialog_item, keys.map { packs[it] ?: "None" }) {
                 override fun getView(i: Int, v: View?, g: android.view.ViewGroup) = (super.getView(i, v, g) as TextView).apply {

@@ -1,3 +1,9 @@
+## 0.38
+- Fixed: some icon packs changed nothing, neither in the preview nor on the home screen. One mistake in a pack's own list of icons was enough for all of it to be left out
+- Trying several icon packs or shapes in a row shows the last one right away, instead of working through each of them
+- Settings, Icons now says how many of your apps the chosen pack has icons for, or that it couldn't be read
+- Fixed: an icon pack installed while the Icons page was open was missing from the list
+
 ## 0.37
 - Fixed: with the phone shut and held sideways, tilting it could start Dynamic Glass as if you were opening it
 

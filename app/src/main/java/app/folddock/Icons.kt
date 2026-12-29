@@ -99,25 +99,43 @@ class IconPack private constructor(c: Context, private val pkg: String) {
     var scale = 1f; private set
 
     init {
+        // Some packs have the list in several places, and not always a whole one in each.
         val id = res.getIdentifier("appfilter", "xml", pkg)
-        if (id != 0) res.getXml(id).use { parse(it) }
-        else res.assets.open("appfilter.xml").use { s ->
-            parse(XmlPullParserFactory.newInstance().newPullParser().apply { setInput(s, null) })
+        if (id != 0) attempt { res.getXml(id).use { parse(it) } }
+        if (icons.isEmpty()) attempt { read(res.assets.open("appfilter.xml").use { it.readBytes() }) }
+        if (icons.isEmpty()) res.getIdentifier("appfilter", "raw", pkg).let { raw ->
+            if (raw != 0) attempt { read(res.openRawResource(raw).use { it.readBytes() }) }
+        }
+        check(icons.isNotEmpty() || calendars.isNotEmpty() || backs.isNotEmpty()) { "no icon list" }
+    }
+
+    private fun attempt(go: () -> Unit) { runCatching(go).onFailure { Log.w("FoldDock", "icon pack $pkg: $it") } }
+
+    /** Many of these are written by hand. One mistake, such as a bare &, ends the parser, so then the tags are picked out one by one. */
+    private fun read(b: ByteArray) {
+        runCatching { parse(XmlPullParserFactory.newInstance().newPullParser().apply { setInput(b.inputStream(), null) }) }.onFailure {
+            Log.w("FoldDock", "icon pack $pkg has mistakes: $it")
+            icons.clear(); calendars.clear(); backs.clear(); upon = null; mask = null; scale = 1f
+            TAG.findAll(COMMENT.replace(String(b), "")).forEach { t ->
+                val l = ATTR.findAll(t.groupValues[2]).map { a -> a.groupValues[1] to a.groupValues[2] + a.groupValues[3] }.toList()
+                tag(t.groupValues[1], l.map { a -> a.second }) { n -> l.firstOrNull { a -> a.first == n }?.second }
+            }
         }
     }
 
     private fun parse(x: XmlPullParser) {
-        fun a(n: String): String? = x.getAttributeValue(null, n)
-        while (x.next() != XmlPullParser.END_DOCUMENT) {
-            if (x.eventType != XmlPullParser.START_TAG) continue
-            when (x.name) {
-                "item" -> component(a("component"))?.let { k -> a("drawable")?.let { icons.putIfAbsent(k, it) } }
-                "calendar" -> component(a("component"))?.let { k -> a("prefix")?.let { calendars[k] = it } }
-                "iconback" -> for (i in 0 until x.attributeCount) backs += x.getAttributeValue(i)
-                "iconupon" -> upon = if (x.attributeCount > 0) x.getAttributeValue(0) else null
-                "iconmask" -> mask = if (x.attributeCount > 0) x.getAttributeValue(0) else null
-                "scale" -> scale = a("factor")?.toFloatOrNull()?.coerceIn(.2f, 1.5f) ?: 1f
-            }
+        while (x.next() != XmlPullParser.END_DOCUMENT) if (x.eventType == XmlPullParser.START_TAG)
+            tag(x.name, (0 until x.attributeCount).map { x.getAttributeValue(it) }) { x.getAttributeValue(null, it) }
+    }
+
+    private fun tag(name: String, all: List<String>, a: (String) -> String?) {
+        when (name) {
+            "item" -> component(a("component"))?.let { k -> a("drawable")?.let { icons.putIfAbsent(k, it) } }
+            "calendar" -> component(a("component"))?.let { k -> a("prefix")?.let { calendars[k] = it } }
+            "iconback" -> backs += all
+            "iconupon" -> upon = all.firstOrNull()
+            "iconmask" -> mask = all.firstOrNull()
+            "scale" -> scale = a("factor")?.toFloatOrNull()?.coerceIn(.2f, 1.5f) ?: 1f
         }
     }
 
@@ -140,6 +158,9 @@ class IconPack private constructor(c: Context, private val pkg: String) {
     }
 
     companion object {
+        private val COMMENT = Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL)
+        private val TAG = Regex("<(\\w+)((?:\\s+[\\w:]+\\s*=\\s*(?:\"[^\"]*\"|'[^']*'))+)")
+        private val ATTR = Regex("([\\w:]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')")
         private val actions = listOf("org.adw.launcher.THEMES", "com.novalauncher.THEME", "com.gau.go.launcherex.theme")
 
         /** Package name to label. */
@@ -162,6 +183,11 @@ class IconFactory(private val c: Context) {
     private val pack = IconPack.load(c, Prefs.pack(c))
     private val reshape = Prefs.reshape(c)
     private val reshapePack = Prefs.reshapePack(c)
+
+    /** The chosen pack could be read, or none is chosen. */
+    val packRead get() = pack != null || Prefs.pack(c).isEmpty()
+    /** How many of the apps drawn so far the pack has an icon for. */
+    var fromPack = 0; private set
 
     private val packs = HashMap<String, IconPack?>()
 
@@ -187,6 +213,7 @@ class IconFactory(private val c: Context) {
     fun render(a: LauncherActivityInfo, chosen: String? = null): Bitmap {
         chosen?.let { own(it) }?.let { return it }
         val own = pack?.icon(a.componentName)
+        if (own != null) fromPack++
         val bmp = when {
             own != null -> packed(own)
             else -> matched(a)

@@ -238,11 +238,24 @@ object Apps {
     @Volatile private var untold = false
     private var madePins: Map<String, AppInfo> = emptyMap()
 
+    /** Counts reloads. Those before [whole], the last one of everything, needn't be done any more. */
+    private var asked = 0
+    @Volatile private var whole = 0
+    /** Every icon is being drawn again. */
+    var drawing = false; private set
+    /** How the chosen icon pack got on when icons were last drawn, or null without one. */
+    var packSays: String? = null; private set
+
     /** Draws every icon again, or with [only], just those apps' and keeps the rest. */
     fun reload(c: Context, only: Set<String>? = null) {
         val ctx = c.applicationContext
         val look = look(ctx); drawnLook = look
+        val turn = ++asked
+        if (only == null) { whole = turn; drawing = true }
         worker.execute {
+            // Trying several looks quickly shows the last one straight away, without drawing those before it.
+            if (turn < whole) return@execute
+            val began = android.os.SystemClock.uptimeMillis()
             val part = only != null && look == madeLook && Prefs.pack(ctx) !in only && IconPack.installed(ctx).keys.none { it in only }
             val keep = if (part) made.filter { it.pkg !in only!! }.associateBy { it.key } else emptyMap()
             val la = ctx.getSystemService(LauncherApps::class.java)
@@ -252,6 +265,7 @@ object Apps {
             val list = la.profiles.flatMap { user ->
                 val serial = um.getSerialNumberForUser(user)
                 runCatching { la.getActivityList(null, user) }.getOrDefault(emptyList()).mapNotNull { a ->
+                    if (turn < whole) return@execute
                     runCatching {
                         val key = "${a.componentName.flattenToString()}#$serial"
                         keep[key] ?: AppInfo(a.componentName, user, key,
@@ -264,7 +278,13 @@ object Apps {
             val same = part && list == made && held == madePins
             madePins = held
             made = list; madeLook = look
+            val says = if (part || Prefs.pack(ctx).isEmpty()) null else if (!icons.packRead) "Its icons couldn't be read" else if (icons.fromPack == 0) "Has no icons for your apps"
+                else "Has icons for ${icons.fromPack} of your ${list.size} apps"
+            if (!part) android.util.Log.d("FoldDock", "icons: ${list.size} drawn in ${android.os.SystemClock.uptimeMillis() - began} ms")
             if (!same) main.post {
+                // Something newer is on its way, and this would only flash by.
+                if (turn < whole) return@post
+                if (!part) { drawing = false; packSays = says }
                 all = list; pins = held; byKey = list.associateBy { it.key }; pairs.clear(); loaded = true
                 listeners.toList().forEach { it() }
             }
