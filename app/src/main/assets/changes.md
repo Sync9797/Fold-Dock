@@ -1,3 +1,6 @@
+## 0.37
+- Fixed: with the phone shut and held sideways, tilting it could start Dynamic Glass as if you were opening it
+
 ## 0.36
 - Dynamic Glass: for reading with the phone slightly folded, tap the screen once and the blur clears. It then stays away, even as your hands move a little, until you open the phone flat or shut it. While you are still folding, tap twice
 - Fixed: the glass could get stuck on the cover screen. It now clears there after a moment, whatever the phone says about its hinge

@@ -58,12 +58,22 @@ class Hinge(private val c: Context, private val onMove: () -> Unit) : SensorEven
         listen()
     }
     fun stop() { sensors.unregisterListener(this); unlisten() }
-    /** The compass only matters while shut. */
+    /** The compass, and which way up the phone is, only matter while shut. */
     private fun compass(on: Boolean) {
-        val s = sensors.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED) ?: return
         if (on == compassOn) return
         compassOn = on; parting.forget()
-        if (on) sensors.registerListener(this, s, SensorManager.SENSOR_DELAY_GAME, main) else sensors.unregisterListener(this, s)
+        fun use(type: Int, delay: Int) { sensors.getDefaultSensor(type)?.let { if (on) sensors.registerListener(this, it, delay, main) else sensors.unregisterListener(this, it) } }
+        use(Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED, SensorManager.SENSOR_DELAY_GAME)
+        use(Sensor.TYPE_ACCELEROMETER, SensorManager.SENSOR_DELAY_UI)
+    }
+    /** The hinge lies level. Tilting the phone to look at it then turns it just as opening it does, so the gyroscope can't tell. */
+    private var sideways = false; private var gx = 0f; private var gy = 0f
+    private fun weigh(x: Float, y: Float) {
+        gx += (x - gx) * 0.3f; gy += (y - gy) * 0.3f
+        // Nearly flat, it stays as it was.
+        if (maxOf(abs(gx), abs(gy)) < 1.5f) return
+        val now = abs(gx) > abs(gy)
+        if (now != sideways) { sideways = now; note(if (now) "sideways" else "upright") }
     }
     private var compassOn = false
     private val parting = Parting(c)
@@ -94,7 +104,7 @@ class Hinge(private val c: Context, private val onMove: () -> Unit) : SensorEven
         // Shut as far as anyone says. Without the compass, turning the hinge's way and no other has to do.
         if (last == 0f && !live) {
             val by = turned * sign(turn)
-            if (turn != 0f && !parting.sure && by > 10f + 4 * wrong && by > other * 1.5f && (opening || abs(w) > 0.7f)) part(8f + by * abs(turn).coerceAtMost(1.3f), now, "gyroscope")
+            if (turn != 0f && !parting.sure && !sideways && by > 10f + 4 * wrong && by > other * 1.5f && (opening || abs(w) > 0.7f)) part(8f + by * abs(turn).coerceAtMost(1.3f), now, "gyroscope")
             else if (opening && now - openedAt > 600) shutAfterAll()
         }
         if (abs(w) < 0.04f) return
@@ -110,14 +120,14 @@ class Hinge(private val c: Context, private val onMove: () -> Unit) : SensorEven
 
     /** It is being opened from shut, and is probably at [angle]. */
     private fun part(angle: Float, now: Long, by: String) {
-        if (!opening) { note("opening by $by"); told = 0f }
+        if (!opening) { note("opening by $by" + if (sideways) ", sideways" else ""); told = 0f }
         opening = true; openedAt = now
         guess = angle.coerceIn(0f, 62f)
         if (abs(guess - told) > 1.5f) { told = guess; at = now; onMove() }
     }
     /** Nothing came of it. The whole phone was turned, or it was let go again. */
     private fun shutAfterAll() { note("not opened"); opening = false
-        if (!parting.sure) doubt(1)
+        if (!parting.sure) doubt(1) else parting.trust(1)
         guess = Float.NaN; at = SystemClock.uptimeMillis() }
 
     /** Goes up each time the gyroscope took turning the phone for opening it, so that it takes more to believe it. */
@@ -130,7 +140,7 @@ class Hinge(private val c: Context, private val onMove: () -> Unit) : SensorEven
         stopped = now
         note("stop $v after $turned" + if (opening) ", seen coming" else "")
         if (from == 0f && v == 90f) parting.opened()?.let { note(it) }
-        if (opening && v == 90f && !parting.sure) doubt(-2)
+        if (opening && v == 90f) { if (!parting.sure) doubt(-2) else parting.trust(-2) }
         opening = false; compass(v == 0f)
         // Woken by being opened, so the rest of the way is still to come.
         if (v == 90f && from.isNaN() && turn != 0f) { guess = 90f; told = 90f; return }
@@ -162,6 +172,7 @@ class Hinge(private val c: Context, private val onMove: () -> Unit) : SensorEven
     override fun onAccuracyChanged(s: Sensor?, a: Int) {}
     override fun onSensorChanged(e: SensorEvent) {
         if (e.sensor.type == Sensor.TYPE_GYROSCOPE) { spin(e); return }
+        if (e.sensor.type == Sensor.TYPE_ACCELEROMETER) { weigh(e.values[0], e.values[1]); return }
         if (e.sensor.type == Sensor.TYPE_MAGNETIC_FIELD_UNCALIBRATED) {
             val far = parting.read(e.values, e.timestamp / 1_000_000)
             if (last != 0f || live) return
@@ -288,12 +299,15 @@ class Parting(c: Context) {
     private class Reading(val t: Long, val x: Float, val y: Float, val z: Float)
     private val lately = ArrayDeque<Reading>()
     private var bias = FloatArray(3)
+    /** Goes up each time it took something else for opening, so that it takes more to believe it. In the end it isn't used. */
+    private var fooled = prefs.getInt("hinge_fooled", 0)
+    fun trust(by: Int) { fooled = (fooled + by).coerceIn(0, 6); prefs.edit().putInt("hinge_fooled", fooled).apply() }
     /** The most that it changed while shut. */
     private var sway = 0f
     private var held = Float.NaN
 
     private val usual get() = times.sorted().let { if (it.isEmpty()) 0f else it[it.size / 2] }
-    private val least get() = maxOf(abs(usual) * 0.3f, sway * 1.5f, 8f)
+    private val least get() = maxOf(abs(usual) * (0.3f + 0.07f * fooled), sway * 1.5f, 8f)
     val sure get() = times.size >= 3 && times.all { sign(it) == sign(usual) && abs(it) > abs(usual) * 0.5f } && least < abs(usual) * 0.7f
 
     private fun size(r: Reading): Float { val x = r.x - bias[0]; val y = r.y - bias[1]; val z = r.z - bias[2]; return kotlin.math.sqrt(x * x + y * y + z * z) }
@@ -336,7 +350,7 @@ class Parting(c: Context) {
         prefs.edit().putString("hinge_parts", times.joinToString(" ") { "%.1f".format(java.util.Locale.ROOT, it) }).apply()
         return "compass changed by $by, $this"
     }
-    override fun toString() = "compass sure=$sure usual=$usual least=$least times=$times"
+    override fun toString() = "compass sure=$sure usual=$usual least=$least fooled=$fooled times=$times"
 }
 
 /** Started by Shizuku with a computer's access. All it does is pass on what the system log and Android's list of sensor readings say about the hinge. */
