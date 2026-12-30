@@ -27,6 +27,13 @@ Start at:
 
 - [ ] Bug: the split screen button does nothing useful on the cover screen of the Fold 5, which is too narrow for left and right. Put the apps top and bottom there.
 
+To reproduce: on the cover screen, hold an app and tap **Split view**. Nothing happens. The reporter's explanation is that it tries to go left and right.
+
+There are three ways in, and they don't do the same thing. Try each one:
+- **Held on the home screen:** `pickSplit` should open the app list with "Open beside ..." and split only after a second app is picked.
+- **Held in the app list:** also `pickSplit`, but the list is already open, so only the search hint changes. That can look like nothing happened, on either screen. If so, it needs a clear "pick the second app" message as well.
+- **Held in the taskbar or its app list:** `TaskbarService.split` splits with the open app straight away, so here the direction is the likely cause.
+
 Start at:
 - `Apps.launchSplit` in `Core.kt`. The button passes no side (`side = 0`), so the phone chooses. Likely fix: use `SplitActivity.BOTTOM` when `side` is 0 and `!c.isInner`.
 - This also covers split screen from the taskbar (`TaskbarService.split`) and app pairs with no set direction. Look at what `Pairs.kt` does with "columns" on the cover screen too.
