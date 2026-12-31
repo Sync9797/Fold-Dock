@@ -610,14 +610,16 @@ class SettingsActivity : Activity() {
         } }
     }
 
-    private fun barOffRow() {
-        val off = Prefs.barOff(this)
+    private fun barOffRow() = offRow("bar_off", Prefs.barOff(this), "Choose apps where swiping up shouldn't open it, such as games", "No taskbar in")
+
+    /** Apps that something stays away from. [off] are their packages, stored as [key]. */
+    private fun offRow(key: String, off: Set<String>, none: String, ask: String) {
         val names = Apps.all.filter { it.pkg in off }.distinctBy { it.pkg }.map { it.label }
-        row("Off in some apps", if (names.isEmpty()) "Choose apps where swiping up shouldn't open it, such as games" else names.joinToString(), text(if (names.isEmpty()) "None" else "${names.size}", 15f, pal.accent)).setOnClickListener {
+        row("Off in some apps", if (names.isEmpty()) none else names.joinToString(), text(if (names.isEmpty()) "None" else "${names.size}", 15f, pal.accent)).setOnClickListener {
             val from = Apps.visible(this).filter { it.pkg != packageName }.distinctBy { it.pkg }
-            pick("No taskbar in", from, from.filter { it.pkg in off }.map { it.key }.toSet()) { p ->
+            pick(ask, from, from.filter { it.pkg in off }.map { it.key }.toSet()) { p ->
                 // Those not in the list, being hidden or uninstalled for now, stay chosen.
-                Prefs.of(this).edit().putStringSet("bar_off", (off - from.map { it.pkg }.toSet()) + p.map { it.pkg }).apply(); fill()
+                Prefs.of(this).edit().putStringSet(key, (off - from.map { it.pkg }.toSet()) + p.map { it.pkg }).apply(); fill()
             }
         }
     }
@@ -713,6 +715,9 @@ class SettingsActivity : Activity() {
             ShizukuHelp.grant(this, emptyList(), "FoldDock can use Shizuku for the hinge") { Prefs.of(this).edit().putBoolean("glass_live", true).apply(); fill() }
         }
         if (on) row("See an example", "Plays it on the screen you're using, without folding", text("Play", 15f, pal.accent)).setOnClickListener { GlassService.instance?.play() }
+        offRow("glass_off", Prefs.glassOff(this), "Choose apps that should fold without the glass, such as games or videos", "No glass in")
+        if (TaskbarService.instance == null && Prefs.glassOff(this).isNotEmpty())
+            row("Needs the taskbar service", "It tells Dynamic Glass which app is open. While it is off, the glass shows in every app", null)
         head("Look")
         choice("Which half moves", "glass_half", "left", linkedMapOf("left" to "The left one", "right" to "The right one", "both" to "Both"))
         row("Held sideways", "The top half moves, unless both do", null)

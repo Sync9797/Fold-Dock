@@ -145,6 +145,8 @@ object Prefs {
     fun stripWidth(c: Context) = of(c).getInt("strip_width", 100)
     /** Packages of the apps where the taskbar stays away. */
     fun barOff(c: Context): Set<String> = of(c).getStringSet("bar_off", emptySet())!!
+    /** Packages of the apps where folding shows no glass. */
+    fun glassOff(c: Context): Set<String> = of(c).getStringSet("glass_off", emptySet())!!
     fun autoHide(c: Context) = of(c).getInt("auto_hide", 4)
     fun recents(c: Context) = of(c).getInt("recents", 3)
 }

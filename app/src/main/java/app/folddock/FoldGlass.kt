@@ -209,8 +209,13 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
     /** How frosted the glass is, from 0 to 1. */
     private fun amount(angle: Float): Float = if (angle.isNaN()) 0f else if (inner) ((174 - angle) / (174 - 85)).coerceIn(0f, 1f) else ((angle - 8) / (80 - 8)).coerceIn(0f, 1f)
 
-    /** The desk clock is there, or a call, whose buttons have to be seen. The glass would be in the way. */
-    private fun clock() = play == 0L && (DeskActivity.open || calling())
+    /** The desk clock is there, or a call, whose buttons have to be seen, or an app that was left out. The glass would be in the way. */
+    private fun clock() = play == 0L && (DeskActivity.open || calling() || leftOut())
+    /** An app chosen to fold without glass is on screen. The lock screen covers it, so there it doesn't count. */
+    private fun leftOut(): Boolean {
+        val off = Prefs.glassOff(this)
+        return off.isNotEmpty() && !locked() && TaskbarService.instance?.showing().orEmpty().any { it in off }
+    }
     private val audio by lazy { getSystemService(android.media.AudioManager::class.java) }
     private fun calling() = audio.mode != android.media.AudioManager.MODE_NORMAL
     /** Until when the cover is left alone, after the glass has gone from it without the phone being opened or shut. */
@@ -392,7 +397,7 @@ class GlassService : AccessibilityService(), SharedPreferences.OnSharedPreferenc
             // Held half open it stays, until the phone is used that way: touched, left like that for a while, or a desk clock, which the glass would cover.
             if (mark.isNaN() || abs(at - mark) > 6) { mark = at; went = t }
             val held = t - went
-            if (t - asked > 250) { asked = t; call = calling() }
+            if (t - asked > 250) { asked = t; call = calling() || leftOut() }
             // On the cover it is only for the way there. The phone may say late that it is shut, or never.
             val over = !inner && (held > 1500 || t - born > 6000)
             val still = play == 0L && (touched || held > 20_000 || DeskActivity.open || call || over || short && held > 500)
