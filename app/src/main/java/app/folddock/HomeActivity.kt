@@ -769,6 +769,8 @@ class HomeActivity : Activity() {
     private fun pickSplit(a: AppInfo) {
         closeFolder(); drawer.closeFolder()
         splitWith = a
+        // With the list already up, only the hint in its search bar would change.
+        if (drawerOpen) Toast.makeText(this, "Now tap the app to open with ${a.label}", Toast.LENGTH_SHORT).show()
         drawer.prompt("Open beside ${a.label}")
         openDrawer()
     }
@@ -776,6 +778,7 @@ class HomeActivity : Activity() {
     private fun pickPair(a: AppInfo) {
         closeFolder(); drawer.closeFolder()
         splitWith = a; pairing = true
+        if (drawerOpen) Toast.makeText(this, "Now tap the app to pair with ${a.label}", Toast.LENGTH_SHORT).show()
         drawer.prompt("Pair with")
         openDrawer()
     }

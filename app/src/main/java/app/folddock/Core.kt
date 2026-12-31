@@ -39,6 +39,8 @@ val Context.isInner: Boolean get() = resources.configuration.run {
     smallestScreenWidthDp >= 600 || smallestScreenWidthDp >= 480 &&
         maxOf(screenWidthDp, screenHeightDp) < minOf(screenWidthDp, screenHeightDp) * 1.5f
 }
+/** The cover screen held upright, too narrow for two apps next to each other. */
+val Context.isUprightCover: Boolean get() = !isInner && resources.configuration.run { screenHeightDp > screenWidthDp }
 val Context.isDark: Boolean
     get() = when (Prefs.of(this).getString("theme", "auto")) {
         "light" -> false
@@ -331,7 +333,7 @@ object Apps {
         // Together, all but the first may be dropped.
         l.zip(at).forEachIndexed { n, (a, p) -> main.postDelayed({ popup(c, a, Pairs.bounds(c, p)) }, n * 350L) }
 
-    /** Opens two apps in split screen, [first] on the left or top. [side] is where the second goes, one of [SplitActivity]'s, or 0 for the phone's choice. [over] float on top. [of] is the pair they are opened as. */
+    /** Opens two apps in split screen, [first] on the left or top. [side] is where the second goes, one of [SplitActivity]'s, or 0 for the phone's choice. An upright cover screen always gets top and bottom. [over] float on top. [of] is the pair they are opened as. */
     fun launchSplit(c: Context, first: AppInfo, second: AppInfo, side: Int = 0, over: List<AppInfo> = emptyList(), of: Item? = null) {
         if (first.key == second.key) { launch(c, second); return }
         // Splits have two apps of this user. Others can't be told apart by their windows.
@@ -344,7 +346,7 @@ object Apps {
             Panes.split(first, second, then = {
                 if (over.isNotEmpty()) launchPopups(app, over, Pairs.places("", over.size + 2, true).drop(2))
             }) { stones(app, first, second, side, over, true) }
-        } else stones(c, first, second, side, over, c.isInner)
+        } else stones(c, first, second, if (c.isUprightCover) SplitActivity.BOTTOM else side, over, c.isInner)
     }
 
     /** Into split screen with help from [SplitActivity]. */
