@@ -134,9 +134,9 @@ class TaskbarService : AccessibilityService(), SharedPreferences.OnSharedPrefere
         }
         else if (Prefs.taskbarHere(ctx) && !locked && !muted() && !(onHome && !Prefs.of(this).getBoolean("bar_on_home", true))) addStrip() else dropStrip()
     }
-    /** In an app where the taskbar should stay away. */
     /** Packages of the apps on screen, both halves of a split. None on a home screen. */
     fun showing(): Set<String> = if (onHome || HomeActivity.visible) emptySet() else setOfNotNull(front) + split?.let { packages(it) }.orEmpty()
+    /** In an app where the taskbar should stay away. */
     private fun muted() = !onHome && front.let { it != null && it in Prefs.barOff(this) }
 
     /** Gestures that only the accessibility service is allowed to perform. */
